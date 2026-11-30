@@ -43,6 +43,7 @@ source_of_truth: <正本の path と commit / 更新時刻>
 - 写真が主役のページなど意図した例外だけ `--allow-image-only` / `--min-ppi <n>` / `--min-ppi-lossless <n>` を使い、理由を備考に書く
 - docx は PDF に書き出してから同じ検査をする
 - 目でも確かめる: `pdftoppm -r 400 -f <n> -l <n> -png <file>.pdf <outdir>/zoom` で図のあるページを拡大し、文字と線の縁がにじんでいないことを見る。スクリーンショットの中の文字は、下限を満たしていても拡大すればぼけるので、読ませたい文字が画像の中だけに無いことも見る
+- Google スライドで渡す資料は `scripts/check_gslides.py <profile> <presentationId> [--pptx <変換元>.pptx]` が exit 0 である。不合格になるのは、文字（`textRun`）の無いスライド、背景が画像のスライド、ページの 8 割以上を覆う画像、変換元の PPTX と一致しないスライド数・文字数。はみ出しと重なりは検査できないので、編集画面（`/edit`）で全ページを見る。入れ替えた直後の `/preview` は古い描画を返すことがあるので使わない
 - 拡大しての確認は PDF ビューア（ブラウザの PDF 表示、macOS のプレビュー、Acrobat）か上の `pdftoppm` で行う。Google Drive のプレビューは PDF を 1 ページあたり横 3,200px までの画像に変換して表示し、Retina 相当の画面では 200% を超えると合格した PDF でも掠れるので、合否に使わない（dotfiles ADR-0080 追記）
 
 ## 4. 顧客に出せない文言

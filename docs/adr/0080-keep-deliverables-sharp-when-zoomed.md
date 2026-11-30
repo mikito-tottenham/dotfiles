@@ -3,7 +3,7 @@ title: "Keep Deliverables Sharp When Zoomed: Text and Diagrams as Vector, Not Im
 date: 2026-11-17
 agent_model: "Claude Code (Claude Fable 5.2)"
 status: accepted
-updated_at: 2026-11-28
+updated_at: 2026-11-30
 updated_by_agent_model: "Claude Code (Claude Fable 5.2)"
 ---
 
@@ -176,3 +176,32 @@ origin/main から同じものを入れる。
   Google スライドへ変換する経路での書体・レイアウトのずれは、本追記では実測していない。
 - A4 の文書（報告書・契約書など）の渡し方は決めていない。
 - スマホの Google スライドアプリでの描画は実測していない。
+
+## 追記（2026-11-30）: PPTX から Google スライドへの変換を実測し、script にした
+
+- 作業日: 2026-11-28〜30 / Agent: Claude Fable 5.2
+- 2026-11-28 追記の「残ること」のうち、編集可能な PPTX を Google スライドへ変換する経路を、A4 横 6 ページの
+  資料（HTML が正本。python-pptx でテキストボックス・図形・表に組み直した）で実測した。
+
+### 調べた結果
+
+- スライドごとの文字数（空白を除く）は 6 ページとも変換元と一致し、書体（BIZ UDPGothic）、用紙サイズ
+  （A4 横）、表と色分けはそのまま変換された。画像は 1 枚も入らない。
+- ずれた点: 行送りを固定した段落の中の改行で行が重なる。図形の中の文字が既定で中央寄せになる。
+  折り返しが見積もりより早く、枠は文字に合わせて伸びない。表の行は伸びて下のものと重なる。
+  文字の途中に図形は置けない。
+- 入れ替えた直後の `/preview` は古い描画を返した。編集画面は新しい内容を表示した。
+
+### 決めたこと
+
+11. 変換は `skills/deliverable-closeout/scripts/gslides_convert.py`、検査は
+    `skills/doc-grill/scripts/check_gslides.py` で行う。検査は、文字の無いスライド、背景画像、全面の画像、
+    変換元との文字数の不一致を不合格にする。
+12. はみ出しと重なりは API で分からないので、編集画面で全ページを目で見る。PPTX の組み方の注意は
+    `skills/client-proposal-pack/references/build-routes.md` の「Google スライド」に置く。
+
+### 残ること
+
+- HTML から PPTX へ組み直す script は資料の型ごとに要る。共通の script は作っていない。
+- はみ出しを機械で検出する方法は無い。
+- A4 の文書の渡し方と、スマホの Google スライドアプリでの描画は、引き続き未決・未実測。

@@ -68,4 +68,5 @@ description: Close out finished work and deliverables in one pass. Confirm targe
 | `scripts/drive_index.py` | Drive のファイル一覧（md5 付き） | なし |
 | `scripts/drive_ls.py` | フォルダ直下の確認 | なし |
 | `scripts/drive_upload.py` | 計画に沿ったアップロード、`--dry-run`、`--links` | 承認後のみフォルダ作成・アップロード |
+| `scripts/gslides_convert.py` | 編集可能な PPTX を Google スライドに変換して保存（`--folder-id` で新規、`--file-id` で同じリンクのまま入れ替え、`--dry-run`） | 承認後のみ作成・入れ替え。同名があれば作らず exit 3。共有設定は変えない |
 | `scripts/check_links.py` | 索引追記の検査 | なし |
