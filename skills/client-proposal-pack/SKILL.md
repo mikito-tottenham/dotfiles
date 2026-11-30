@@ -44,7 +44,7 @@ description: Produce a client-facing proposal deck or document end to end, for e
 ### Phase 5 書き出し → `05-export.md`
 
 1. `python3 <skill-dir>/scripts/preflight_doc_toolchain.py --route <marp|pptx|pdf|inspect> --json-out .context/<task>/toolchain.json` を repo ルートで実行する。不足があれば導入例を示してユーザーに確認し、Agent は自動でインストールしない。
-2. 経路は [references/build-routes.md](references/build-routes.md) で選ぶ（Marp / 編集可能な PPTX / pandoc → PDF / 差し込み型）。
+2. 経路は [references/build-routes.md](references/build-routes.md) で選ぶ（Marp / 編集可能な PPTX / Google スライド / pandoc → PDF / 差し込み型）。Drive のリンクで共有するスライド資料は Google スライドにし、HTML / Marp の正本からは `scripts/html_to_native_pptx.py` で文字がテキストのままの PPTX に組み直す。
 3. 生成物の path・コマンド・所要時間を `05-export.md` に書く。
 
 ### Phase 6 検品 → `06-inspection.md`

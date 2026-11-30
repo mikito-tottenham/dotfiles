@@ -30,12 +30,12 @@ source: 業務 repo 群の marp-slides Skill・build_proposal.py・build_pdf.sh�
 
 Drive のリンクで共有するスライド資料は、この経路で Google スライドにする。2026-11-28 に A4 横 6 ページの資料で実測し、文字数・書体（BIZ UDPゴシック）・用紙サイズ・表はそのまま変換された。
 
-1. 編集可能な PPTX を作る（built-in の pptx Skill、python-pptx など）。文字はテキストボックス・図形・表に入れ、`doc-grill` の `scripts/check_sharpness.py deck.pptx` を通す。
+1. 編集可能な PPTX を作る。正本が HTML か Marp のときは `uv run scripts/html_to_native_pptx.py <slides.html | deck.md> -o <out>.pptx` で組み直す（下の「HTML / Marp から PPTX へ」）。それ以外は built-in の pptx Skill や python-pptx で、文字をテキストボックス・図形・表に入れて作る。どちらも `doc-grill` の `scripts/check_sharpness.py deck.pptx` を通す。
 2. `deliverable-closeout` の `scripts/gslides_convert.py --profile <p> --pptx deck.pptx --name "<名前>" --folder-id <保存先フォルダ>` で Google スライドにする。先に `--dry-run` で保存先と同名の有無を確かめる。同名の Google スライドがあるときは何も作らず止まる。作り直した PPTX で同じリンクのまま入れ替えるときだけ `--file-id <id>` を使う。保存先と承認の扱いは `deliverable-closeout` の手順に従い、共有設定は変えない。
 3. `doc-grill` の `scripts/check_gslides.py <p> <id> --pptx deck.pptx` が exit 0 であることを確かめる（文字の無いスライド、背景画像、全面の画像、変換元との文字数の不一致で不合格）。
 4. 編集画面（`/edit`）で全ページを目で見る。はみ出しと重なりは API では分からない。入れ替えた直後の `/preview` は古い描画を返すことがあるので、確認に使わない。
 
-PPTX を組むときに守ること（Google スライドへの変換でずれた点）:
+PPTX を手で組むときに守ること（Google スライドへの変換でずれた点。`html_to_native_pptx.py` は 1 行ずつ折り返しなしで置くので、この点は起きない）:
 
 - 書体は `a:latin` と `a:ea` の両方に同じ名前（BIZ UDPGothic など Google スライドにある書体）を指定する。
 - 行送りを固定（pt 指定）した段落の中で改行（`a:br`）しない。変換後に行が重なる。改行は段落を分ける。
@@ -44,7 +44,24 @@ PPTX を組むときに守ること（Google スライドへの変換でずれ�
 - 表の行は文字に合わせて伸び、下にあるものと重なる。表の下は余白を取るか、表をページの最後に置く。
 - 文字の途中に図形（丸いラベルなど）は置けない。色付きの文字にするか、別の枠に分ける。
 
-HTML が正本の資料は、HTML の構成（見出し・タイル・表など）から python-pptx でテキストボックス・図形・表へ組み直す。HTML のスクリーンショットや PDF を画像にして貼らない。組み直しの script は資料の型ごとに要るので、繰り返し作る資料ではその資料の repo に置く。
+### HTML / Marp から PPTX へ
+
+`scripts/html_to_native_pptx.py` は、Chromium 系ブラウザ（Brave / Chrome / Edge）を headless で開いて印刷用のレイアウトで描画し、要素の位置・背景・枠線と、文字の 1 行ごとの位置・書体・色を読み取って、PPTX の図形とテキストボックスに置き直す。資料ごとの CSS やクラス名に依存しないので、どの repo の HTML / Marp にも使える。HTML のスクリーンショットや PDF を画像にして貼らない。
+
+```bash
+uv run <skill-dir>/scripts/html_to_native_pptx.py slides.html -o .context/<task>/deck.pptx --font-dir <BIZ UD の .ttf があるフォルダ>
+uv run <skill-dir>/scripts/html_to_native_pptx.py slides/<deck>/deck.md -o .context/<task>/deck.pptx   # Marp。theme は同じフォルダの theme.css
+```
+
+- 依存は `uv`（playwright と python-pptx を script が宣言している）と Chromium 系ブラウザ。Marp が入力のときは Marp CLI も要る。
+- 書体: Google スライドに無い書体（ヒラギノ・游ゴシックなど）は BIZ UDPGothic に置き換えてから位置を測る。その書体をブラウザが使えないと失敗するので、`--font-dir` に .ttf のあるフォルダを渡す。BIZ UDPGothic / BIZ UDPMincho / Noto Sans JP など Google スライドにある書体はそのまま使う。
+- 用紙は CSS の `@page`（size と margin）から決める。スライドは「ほかの section に含まれない section」で、違う資料は `--slide-selector` を渡す。
+- 終了コードが 1 のときは、HTML と PPTX で文字数が合わないスライドがある。`<out>.report.json` と標準出力の警告を読む。
+- 文字にならないもの（警告が出る）: インライン SVG・canvas・SVG 画像・WebP は 4 倍で撮った PNG になる。文字を含む図は、HTML 側を図形と文字（HTML / CSS）で組み直す。グラデーションは最初の色のベタ塗り、CSS の三角形（border で作る矢印）は四角になる。影・重なり順は再現しない。
+- 表は表ではなく、図形と 1 行ずつのテキストボックスになる。Google スライドで文章を打ち直す用途には向かない（直すのは正本の HTML / Marp で、作り直して入れ替える）。
+- Marp CLI が `require is not defined in ES module scope` で落ちるときは、入っている版が Node の版に合っていない。Marp CLI を更新するか、`--marp-cmd "npx @marp-team/marp-cli@latest"` のように動く版を指定する。
+
+2026-11-30 に 4 つの repo の 46 本（HTML 14 本、Marp 32 本、476 ページ）を変換し、全ページで文字数が HTML と一致した。Google スライドでの見た目は HTML の A4 横 6 ページの資料で確かめた（はみ出し・重なりなし）。
 
 ## pandoc → PDF（文書型）
 
