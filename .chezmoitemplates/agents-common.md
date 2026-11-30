@@ -77,7 +77,7 @@
 - 鮮明さを確かめるときと、ユーザーに拡大して見てもらうときは、PDF ビューア（Brave / Chrome の PDF 表示、macOS のプレビュー、Acrobat）で PDF そのものを開くこと。Google Drive のプレビューは PDF を 1 ページあたり横 3,200px までの画像に変換して表示し、拡大は 400% までで、Retina 相当の画面では 200% を超えると PDF がベクターでも掠れる（2026-11-27 実測、dotfiles ADR-0080 追記）。Drive のプレビューでの見え方を鮮明さの合否に使わず、ほかのサービスのプレビュー（Slack・Chatwork など）も未実測のため確認に使わないこと
 - PDF を Drive のリンクで示すときは、同じ PDF のローカルパスも添えること。ユーザーから掠れの指摘を受けたら、作り直す前に、どの画面（Drive のプレビュー、PDF ビューア、スマホ）でどの資料を見たかを確かめ、同じ画面で再現してから原因を決めること
 - Drive のリンクで共有するスライド資料の最終版は、文字をテキストとして持つ Google スライドにすること（2026-11-28 ユーザー決定、dotfiles ADR-0080 追記）。Google スライドは編集画面でもプレビューでも SVG で描画され、拡大しても掠れない（2026-11-28 実測）。PDF は添付・印刷用の写しとし、スライド資料を PDF の Drive プレビューで読ませる渡し方にしないこと
-- スライドの画像を背景や全面に貼っただけの Google スライドは、文字が画像のままで拡大すると掠れるので使わないこと。Google スライドへの変換は deliverable-closeout skill の `scripts/gslides_convert.py`（編集可能な PPTX から変換）を使い、変換後に doc-grill skill の `scripts/check_gslides.py <profile> <presentationId>` で、各スライドの文字が `textRun` として入っていることと、全面の画像・背景画像（`stretchedPictureFill`）が無いことを確かめ、編集画面で全ページのはみ出しを目で見ること
+- スライドの画像を背景や全面に貼っただけの Google スライドは、文字が画像のままで拡大すると掠れるので使わないこと。HTML / Marp が正本のスライドは client-proposal-pack skill の `scripts/html_to_native_pptx.py` で文字がテキストのままの PPTX に組み直し、Google スライドへの変換は deliverable-closeout skill の `scripts/gslides_convert.py`（編集可能な PPTX から変換）を使い、変換後に doc-grill skill の `scripts/check_gslides.py <profile> <presentationId>` で、各スライドの文字が `textRun` として入っていることと、全面の画像・背景画像（`stretchedPictureFill`）が無いことを確かめ、編集画面で全ページのはみ出しを目で見ること
 
 # 日本語の文章スキル
 
