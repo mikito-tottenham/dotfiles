@@ -1,0 +1,112 @@
+#!/bin/sh
+set -eu
+
+# Taskell の Cloudflare D1 を読むだけの API トークンを、1Password から materialize した
+# ファイルから読み、環境変数に載せてコマンドを実行する。
+#
+# 背景: このトークンは Taskell の 1Password（個人とは別のアカウント）にあり、
+# `op run --account taskell.1password.com ...` で渡すと、呼ぶたびに Touch ID を
+# 求められる（1Password CLI の認可は tty 単位・10 分で失効する固定仕様）。
+# ghrun（ADR-0063）と同じ考え方で、このトークンだけを materialize して op の
+# 呼び出しから外す（→ ADR-0083）。
+#
+# 正本は 1Password のまま。生成物は `d1run --refresh` で何度でも再生成できる派生物。
+# 参照（op://...）は ref_file に置く。ref_file は git 管理しない（ADR-0036）。
+
+ref_file="${D1RUN_REF_FILE:-$HOME/.config/op/taskell-cf-d1-read.env}"
+env_file="${D1RUN_ENV_FILE:-$HOME/.config/op/injected/taskell-cf-d1-read.env}"
+op_account="${D1RUN_OP_ACCOUNT:-taskell.1password.com}"
+
+usage() {
+  printf '%s\n' "usage: d1run <command> [args...]" >&2
+  printf '%s\n' "       d1run --refresh   1Password から $env_file を再生成する" >&2
+  printf '%s\n' "" >&2
+  printf '%s\n' "トークンを作り直したあと Cloudflare が認証エラーを返したら --refresh する" >&2
+}
+
+# Cloudflare の API トークンは英数字と _ - だけ、アカウント ID は英数字だけで構成される。
+# それ以外を含む値はシングルクォートで安全に source できない可能性があるため弾く。
+check_value() {
+  case "$2" in
+    '' | *[!A-Za-z0-9_-]*)
+      printf '%s\n' "d1run: $1 が空か、想定外の文字を含んでいます" >&2
+      exit 65
+      ;;
+  esac
+}
+
+# --refresh が oprun 配下で自分自身を呼ぶための内部サブコマンド。
+# oprun が CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID を env に注入した状態で呼ばれる。
+emit() {
+  if [ -t 1 ]; then
+    printf '%s\n' "d1run: token を端末へは出力しません（--refresh を使ってください）" >&2
+    exit 64
+  fi
+  : "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN が $ref_file に定義されていません}"
+  : "${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID が $ref_file に定義されていません}"
+  check_value CLOUDFLARE_API_TOKEN "$CLOUDFLARE_API_TOKEN"
+  check_value CLOUDFLARE_ACCOUNT_ID "$CLOUDFLARE_ACCOUNT_ID"
+  printf "CLOUDFLARE_API_TOKEN='%s'\n" "$CLOUDFLARE_API_TOKEN"
+  printf "CLOUDFLARE_ACCOUNT_ID='%s'\n" "$CLOUDFLARE_ACCOUNT_ID"
+}
+
+refresh() {
+  if ! command -v oprun >/dev/null 2>&1; then
+    printf '%s\n' "d1run: oprun が PATH にありません" >&2
+    exit 127
+  fi
+  if [ ! -r "$ref_file" ]; then
+    printf '%s\n' "d1run: $ref_file がありません" >&2
+    printf '%s\n' "d1run: CLOUDFLARE_API_TOKEN（op:// の参照）と CLOUDFLARE_ACCOUNT_ID の 2 行を書いてください" >&2
+    exit 66
+  fi
+
+  mkdir -p "$(dirname "$env_file")"
+  tmp="$env_file.tmp.$$"
+  trap 'rm -f "$tmp"' EXIT INT TERM
+  umask 077
+
+  printf '%s\n' "d1run: 1Password（$op_account）から $env_file を生成します（Touch ID を 1 回求められます）" >&2
+
+  # op run は既定で子プロセスの出力中の secret を伏せ字にするため、token 自体を
+  # 書き出すこの用途では OPRUN_NO_MASKING=1 が必須（oprun のコメント参照）。
+  OP_ACCOUNT="$op_account" OP_DOTFILES_ENV_FILE="$ref_file" OPRUN_NO_MASKING=1 \
+    oprun "$0" --emit >"$tmp"
+
+  chmod 600 "$tmp"
+  mv "$tmp" "$env_file"
+  trap - EXIT INT TERM
+  printf '%s\n' "d1run: 生成しました: $env_file" >&2
+}
+
+if [ "$#" -eq 0 ]; then
+  usage
+  exit 64
+fi
+
+case "$1" in
+  --refresh)
+    refresh
+    exit 0
+    ;;
+  --emit)
+    emit
+    exit 0
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+
+if [ ! -r "$env_file" ]; then
+  printf '%s\n' "d1run: $env_file がありません" >&2
+  printf '%s\n' "d1run: 'd1run --refresh' で 1Password から生成してください" >&2
+  exit 66
+fi
+
+# shellcheck source=/dev/null
+. "$env_file"
+export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+
+exec "$@"

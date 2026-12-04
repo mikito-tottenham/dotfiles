@@ -66,6 +66,10 @@ ghrun --refresh
 # Slack 用 token を保存（slack-account が Touch ID なしで動く。ADR-0082）
 slack-account --refresh
 
+# Taskell の Cloudflare D1 読み取りトークンを materialize（使う端末だけ。ADR-0083）
+# 先に ~/.config/op/taskell-cf-d1-read.env へ op:// の参照とアカウント ID の 2 行を書く
+d1run --refresh
+
 # Chatwork MCP の token を配る（ADR-0082）。Codex はこのコマンド、Claude Code / Claude Desktop は
 # taskell-management の checkout で op run --env-file="$HOME/.config/op/dotfiles.env" -- python3 bin/sync-mcp-secrets.py
 codex-chatwork-sync
@@ -164,6 +168,7 @@ Conductor などのツールが git worktree を立ち上げて dotfiles を編�
 | `.local/bin/env` | PATH 設定スクリプト |
 | `.local/bin/oprun` | `op run --env-file` 用ラッパー |
 | `.local/bin/ghrun` | materialize 済み GitHub token で `gh` / git credential helper を実行するラッパー（`--refresh` で 1Password から再生成） |
+| `.local/bin/d1run` | materialize 済みの Taskell の Cloudflare D1 読み取りトークンでコマンドを実行するラッパー（`--refresh` で Taskell の 1Password から再生成。ADR 0083） |
 | `.local/bin/opmaterialize` | `op-cli-runner` skill 同梱の `scripts/opmaterialize` を呼び出すラッパー |
 | `.local/bin/slack-fetch-message` | Slack の message permalink を Web API で読み Markdown / JSON 出力する read-only CLI |
 | `.local/bin/slack-account` | Slack Web API をプロファイル（ワークスペース）単位で分離して呼ぶ CLI。token は `SLACK_<PROFILE>_TOKEN` を `oprun` で解決（ADR 0061） |
@@ -204,6 +209,7 @@ Conductor などのツールが git worktree を立ち上げて dotfiles を編�
 | `.config/op/dotfiles.env.example` | `dot_config/private_op/dotfiles.env.example` |
 | `.local/bin/oprun` | `dot_local/bin/executable_oprun` |
 | `.local/bin/ghrun` | `dot_local/bin/executable_ghrun` |
+| `.local/bin/d1run` | `dot_local/bin/executable_d1run` |
 | `.local/bin/opmaterialize` | `dot_local/bin/executable_opmaterialize` |
 | `.local/bin/slack-fetch-message` | `dot_local/bin/executable_slack-fetch-message` |
 | `.local/bin/slack-account` | `dot_local/bin/executable_slack-account` |
