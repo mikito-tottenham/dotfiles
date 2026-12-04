@@ -3,8 +3,8 @@ title: "Adopt slack-account Profile Isolation for Slack Web API"
 date: 2026-09-11
 agent_model: "Claude Code (Claude Fable 5.1)"
 status: accepted
-updated_at: 2026-11-26
-updated_by_agent_model: "Claude Opus 5.5 (claude-opus-5-5)"
+updated_at: 2026-12-04
+updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 superseded_in_part_by: "ADR 0082"
 ---
 
@@ -95,6 +95,18 @@ CLI を Web API 側に置くのが最も摩擦が小さい。
 - taskell-ai/twin repo の ADR（2026-08-19「Slack 複数テナント接続の方針」）は claude.ai
   コネクタを正としており、本 ADR と主経路の判断が逆になっている。twin 側 ADR の更新は
   twin repo で扱う。
+
+## 追記（2026-12-04）: yoake プロファイルの追加
+
+- yoake ワークスペースに Slack App「Ebishima apps」を作成し、`slack-account yoake` を使えるようにした。
+  user token で、scope は `chat:write` のみ（最小 scope の方針どおり）。投稿者は本人名義になる。
+- きっかけは、外部共有（Slack Connect）チャンネルへの投稿が claude.ai コネクタでは
+  `mcp_not_allowed_in_external` で拒否されたこと。yoake の投稿は `slack-account yoake post`、
+  読み取りと検索は scope が無いため引き続き claude.ai コネクタを使う。
+- 上の「採用（2026-09-25）」にある「yoake は当面 claude.ai コネクタのまま残る」は、投稿については
+  本追記で置き換える。
+- `slack-account yoake auth status` が `auth.test ok`（token_type=user）で exit 0 になることを確認した。
+  外部共有チャンネルへの実投稿は未検証。
 
 ## 未決
 
