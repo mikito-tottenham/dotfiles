@@ -66,7 +66,9 @@ refresh() {
   trap 'rm -f "$tmp"' EXIT INT TERM
   umask 077
 
-  printf '%s\n' "d1run: 1Password（$op_account）から $env_file を生成します（Touch ID を 1 回求められます）" >&2
+  # 変数名の直後に全角文字を続けない。UTF-8 ロケールの sh（bash 3.2）は全角文字の
+  # 先頭バイトを変数名の一部として読み、unbound variable で止まる。${...} で区切る。
+  printf '%s\n' "d1run: 1Password（${op_account}）から ${env_file} を生成します（Touch ID を 1 回求められます）" >&2
 
   # op run は既定で子プロセスの出力中の secret を伏せ字にするため、token 自体を
   # 書き出すこの用途では OPRUN_NO_MASKING=1 が必須（oprun のコメント参照）。

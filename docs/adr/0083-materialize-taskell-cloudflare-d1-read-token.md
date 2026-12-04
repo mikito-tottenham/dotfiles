@@ -3,6 +3,8 @@ title: "Taskell の Cloudflare D1 読み取りトークンを materialize して
 date: 2026-12-04
 agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 status: accepted
+updated_at: 2026-12-04
+updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 ---
 
 # ADR 0083: Taskell の Cloudflare D1 読み取りトークンを materialize して Touch ID を止める（d1run）
@@ -69,7 +71,12 @@ taskell-ai/marketing-automation が D1 を読むための Cloudflare API トー�
 2026-12-04 に以下を実施した。
 
 - `shellcheck dot_local/bin/executable_d1run`: 問題なし
-- 偽の `oprun` を使ったテスト 17 件（1Password には触れない）: すべて通過。生成物が無いときの exit 66 と案内、
+- 偽の `oprun` を使ったテスト 20 件（1Password には触れない）を `LC_ALL=ja_JP.UTF-8` と `C` の両方で実行: すべて通過。生成物が無いときの exit 66 と案内、
   参照ファイルが無いときの exit 66、`--refresh` の生成と 0600、一時ファイルが残らないこと、`oprun` へ
   Taskell のアカウント・参照ファイル・no-masking を渡すこと、子プロセスへの export、終了コードの引き継ぎ、
   不正な文字のトークンと空のアカウント ID の拒否、失敗時に既存の生成物を保つこと。
+- 同日の追記: 初版は、ユーザーのターミナル（UTF-8 ロケール）で `d1run --refresh` が
+  `op_account�: unbound variable` で止まった。メッセージの中で変数名の直後に全角の括弧を続けており、
+  UTF-8 ロケールの sh（bash 3.2）がその先頭バイトを変数名の一部として読んだためである。Agent の Bash は
+  ロケールが空（C 相当）で、初版のテストでは再現しなかった。該当行を `${...}` で区切り、UTF-8 ロケールでの
+  `--refresh` をテストに足した。修正前の版は `LC_ALL=ja_JP.UTF-8` で 7 件落ちることも確かめた。
