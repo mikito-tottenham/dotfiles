@@ -17,6 +17,7 @@ project trust は machine-local な利用履歴になりやすい。グローバ
 - source は、target が存在しない新規環境でだけ secret-free な初期設定を作成する。
 - 初期設定では `gpt-5.6-sol`、default service tier、既存の基本設定と feature flags、Money Forward Cloud Accounting MCP を宣言する。
 - Codex Desktop が管理・更新する node REPL とその内部環境、computer-use、plugin enable 状態、`[desktop]`、`[marketplaces.*]` は source に固定しない。
+- パスワード管理アプリへの Computer Use 拒否は、Desktop の利用状態とは別に初期設定へ置く（[ADR-0084](0084-deny-codex-computer-use-for-1password.md)）。
 - `[projects.*]` は初期設定に固定しない。将来 project-scoped Codex config が必要になった場合だけ、対象 path を個別に再評価する。
 - 既存 target は chezmoi で書き換えない。実機にある稼働中の MCP、trust、Desktop/plugin state はそのまま保持する。
 

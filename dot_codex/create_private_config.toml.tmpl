@@ -16,6 +16,10 @@ goals = true
 [mcp_servers.mfc_ca]
 url = "https://beta.mcp.developers.biz.moneyforward.com/mcp/ca/v3"
 {{ if eq .chezmoi.os "darwin" }}
+[computer_use.macos.bundle_ids]
+"com.1password.1password" = "deny"
+"com.agilebits.onepassword7" = "deny"
+
 [mcp_servers.mfc_ca_alpha]
 url = "https://alpha.mcp.developers.biz.moneyforward.com/mcp/ca/v3"
 # chatwork は ~/.local/bin/codex-chatwork-sync が `codex mcp add` で token 付きで登録する
