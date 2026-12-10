@@ -21,6 +21,8 @@ usage:
   から位置を測る。その書体をブラウザが使えないときは失敗する（--font-dir に .ttf を置いたフォルダを
   渡すと読み込む）。黙って別の書体で測ることはしない。
 - 文字にできないもの: インライン SVG・canvas・SVG 画像は 4 倍で撮った PNG になる（警告を出す）。
+  撮るときは、その図に重なっているほかの要素（文字・図形）と下の地色を写さない（地は透明になる）。
+  重なりと地色は別の要素として入る。
   CSS のグラデーションは最初の色のベタ塗りになる。counters() を使う擬似要素の文字は入らない。
   影・変形（transform）・重なり順（z-index）は再現しない。表は表ではなく図形と文字になる。
 
@@ -483,6 +485,50 @@ def font_face_css(font_dir: str | None) -> str:
     return "".join(css)
 
 
+JS_SHOT_ISOLATE = r"""
+(id) => {
+  // 図を画像にする間だけ、図とその子孫のほかを見えなくし、ページの地色も透明にする。
+  // 図に重なる文字・図形と、図の下の地色は、別の要素として PPTX に入る。画像に写し込むと、
+  // 文字は二重になり、地色は図の下にある別の図を隠す。
+  const el = document.querySelector(`[data-np-pic="${id}"]`);
+  if (!el) return 0;
+  let root = el;
+  while (root.parentElement && root.parentElement !== document.body) root = root.parentElement;
+  const saved = [];
+  const set = (x, prop, val) => {
+    saved.push([x, prop, x.style.getPropertyValue(prop), x.style.getPropertyPriority(prop)]);
+    x.style.setProperty(prop, val, 'important');
+  };
+  const targets = [root, ...root.querySelectorAll('*')].filter(x => x !== el && !el.contains(x)
+    && getComputedStyle(x).visibility !== 'hidden');
+  const elVisible = getComputedStyle(el).visibility !== 'hidden';
+  for (const x of targets) set(x, 'visibility', 'hidden');
+  if (elVisible) set(el, 'visibility', 'visible');
+  for (const x of [document.documentElement, document.body]) set(x, 'background', 'transparent');
+  window.__npShotSaved = saved;
+  return targets.length;
+}
+"""
+
+JS_SHOT_RESTORE = r"""
+() => {
+  for (const [x, prop, v, pr] of (window.__npShotSaved || []).reverse()) {
+    if (v) x.style.setProperty(prop, v, pr); else x.style.removeProperty(prop);
+  }
+  window.__npShotSaved = [];
+}
+"""
+
+
+def shot_png(page, pic_id) -> bytes:
+    """図だけを 4 倍の PNG に撮る。重なっているほかの要素（文字・図形）と下の地色は写さない。"""
+    page.evaluate(JS_SHOT_ISOLATE, str(pic_id))
+    try:
+        return page.locator(f'[data-np-pic="{pic_id}"]').screenshot(type="png", omit_background=True)
+    finally:
+        page.evaluate(JS_SHOT_RESTORE)
+
+
 def build(data: dict, page, out: Path, base_dir: Path) -> tuple[list[dict], list[str]]:
     from pptx import Presentation
     from pptx.dml.color import RGBColor
@@ -579,14 +625,14 @@ def build(data: dict, page, out: Path, base_dir: Path) -> tuple[list[dict], list
                     imgs += 1
                 except Exception as e:  # noqa: BLE001
                     if it.get("id") and "unsupported image format" in str(e):
-                        png = page.locator(f'[data-np-pic="{it["id"]}"]').screenshot(type="png", omit_background=True)
+                        png = shot_png(page, it["id"])
                         sl.shapes.add_picture(io.BytesIO(png), E(it["x"]), E(it["y"]), E(it["w"]), E(it["h"]))
                         shots += 1
                         warns.append(f"slide {n}: PPTX に入らない形式の画像（{Path(src).suffix or '不明'}）を 4 倍の PNG に撮り直した")
                     else:
                         warns.append(f"slide {n}: 画像を入れられなかった（{str(e)[:80]}）")
             elif it["t"] == "shot":
-                png = page.locator(f'[data-np-pic="{it["id"]}"]').screenshot(type="png", omit_background=True)
+                png = shot_png(page, it["id"])
                 sl.shapes.add_picture(io.BytesIO(png), E(it["x"]), E(it["y"]), E(it["w"]), E(it["h"]))
                 shots += 1
                 warns.append(f"slide {n}: {it['kind']}を画像にした（文字を含むなら図形と文字で組み直す）")
