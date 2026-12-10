@@ -57,7 +57,7 @@ uv run <skill-dir>/scripts/html_to_native_pptx.py slides/<deck>/deck.md -o .cont
 - 書体: Google スライドに無い書体（ヒラギノ・游ゴシックなど）は BIZ UDPGothic に置き換えてから位置を測る。その書体をブラウザが使えないと失敗するので、`--font-dir` に .ttf のあるフォルダを渡す。BIZ UDPGothic / BIZ UDPMincho / Noto Sans JP など Google スライドにある書体はそのまま使う。
 - 用紙は CSS の `@page`（size と margin）から決める。スライドは「ほかの section に含まれない section」で、違う資料は `--slide-selector` を渡す。
 - 終了コードが 1 のときは、HTML と PPTX で文字数が合わないスライドがある。`<out>.report.json` と標準出力の警告を読む。
-- 文字にならないもの（警告が出る）: インライン SVG・canvas・SVG 画像・WebP は 4 倍で撮った PNG になる。文字を含む図は、HTML 側を図形と文字（HTML / CSS）で組み直す。グラデーションは最初の色のベタ塗り、CSS の三角形（border で作る矢印）は四角になる。影・重なり順は再現しない。
+- 文字にならないもの（警告が出る）: インライン SVG・canvas・SVG 画像・WebP は 4 倍で撮った PNG になる。撮るときは、その図に重なっている文字・図形と下の地色を写さない（地は透明になり、重なりは別の要素として入る）。文字を含む図は、HTML 側を図形と文字（HTML / CSS）で組み直す。グラデーションは最初の色のベタ塗り、CSS の三角形（border で作る矢印）は四角になる。影・重なり順は再現しない。
 - 表は表ではなく、図形と 1 行ずつのテキストボックスになる。Google スライドで文章を打ち直す用途には向かない（直すのは正本の HTML / Marp で、作り直して入れ替える）。
 - Marp CLI が `require is not defined in ES module scope` で落ちるときは、入っている版が Node の版に合っていない。Marp CLI を更新するか、`--marp-cmd "npx @marp-team/marp-cli@latest"` のように動く版を指定する。
 
