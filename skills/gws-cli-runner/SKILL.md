@@ -66,7 +66,7 @@ Classify the observed failure shape first, then follow the matching recovery. Al
 
 | Observed shape | Meaning | Recovery |
 |---|---|---|
-| `auth status` shows `"token_valid": false` with `reauth related error (invalid_rapt)`, or API calls return `401 invalid_grant: reauth related error (invalid_rapt)` | The selected profile's OAuth token expired; interactive reauth is required | 1. Confirm with `gws-account <profile> auth status`. 2. Check `auth status` of other profiles; if a still-valid profile matches the task's account boundary, continue that boundary's work while reauth waits. 3. Run `gws-account <profile> auth login` in the foreground and tell the user exactly which email to choose on the browser account picker. 4. Resume only after `auth status` shows `"token_valid": true`. |
+| `auth status` shows `"token_valid": false` with `reauth related error (invalid_rapt)`, or API calls return `401 invalid_grant: reauth related error (invalid_rapt)` | The selected profile's OAuth token expired; interactive reauth is required | 1. Confirm with `gws-account <profile> auth status`. 2. Check `auth status` of other profiles; if a still-valid profile matches the task's account boundary, continue that boundary's work while reauth waits. 3. Run `gws-account <profile> auth login` in the foreground (with the exact `--scopes` value when [references/account-profiles.md](references/account-profiles.md) fixes one for the profile) and tell the user exactly which email to choose on the browser account picker. 4. Resume only after `auth status` shows `"token_valid": true`. |
 | Browser shows `403 org_internal` during login; the CLI itself reports nothing | An out-of-organization account was chosen on the browser account picker | Re-run `gws-account <profile> auth login` for the same profile and state the correct email explicitly. Never quote a working-account name from another environment's docs as the login target. |
 | Wrapper exit `66` | Credentials/config missing for the selected profile | Follow the wrapper's message: use the repository's 1Password materialization flow when it exists, otherwise `gws-account <profile> auth login`. |
 | Wrapper exit `78` | Unsafe ambient credential override present | Unset the ambient variable and re-run through the wrapper. Do not retry with raw `gws`. |
@@ -78,7 +78,7 @@ Known-useless moves — each observed to fail; do not repeat them:
 - Inventing environment-variable switches such as `GWS_ACCOUNT=...`. Profile selection exists only as the wrapper argument.
 - Re-running `gws auth setup` for token expiry. It has side effects and does not refresh tokens.
 - Retrying the same failed command after waiting; token expiry never self-heals.
-- Adding `--full` / `--scopes` to `auth login` for expiry recovery; those flags are for scope expansion only.
+- Adding `--full` / `--scopes` to `auth login` for expiry recovery; those flags are for scope expansion only. Exception: when references/account-profiles.md fixes a `--scopes` value for a read-only profile, re-run login with exactly that value, because omitting it can request write-capable scopes.
 
 ## Command Patterns
 
