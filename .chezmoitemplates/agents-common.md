@@ -54,6 +54,11 @@
 
 # ブラウザ操作
 
+- ブラウザ（Claude in Chrome、アプリ内ブラウザ、computer use による画面操作）は、ほかの経路で済まないときだけ使うこと（dotfiles ADR-0086）。開く前に次の順で検討し、当てはまる経路があればそちらを使うこと: (1) そのサービスの CLI / API / MCP コネクタ（Google Workspace は `gws-account`、Slack は MCP コネクタか `slack-account`、GitHub は `ghrun gh`、会計は freee / マネーフォワードの MCP コネクタ、Cloudflare は `wrangler`、Google Cloud は `gcloud`） (2) ログイン不要の公開ページは `curl` や WebFetch で本文を取る (3) Artifact は artifact 用のツールで読む (4) 自分で作った HTML / PDF などローカル成果物の確認は、文字・件数・リンク・はみ出しをスクリプト（headless の Playwright、`pdftotext`、doc-grill skill の検査 script など）で確かめる
+- ブラウザを使ってよいのは、UI にしか無い設定や操作、ログイン済みの画面にしか無い情報、見た目そのものの確認、ユーザーがブラウザを指定した場合とする。使う前に、ブラウザでなければならない理由を 1 行で書くこと
+- CLI / API で取れずブラウザへ回った原因が、スコープ・権限・プロファイルの不足や API の未設定である場合は、その場はブラウザで進めてよいが、恒久対策レビューの対象として、足すべき経路（プロファイル追加、スコープ追加、API トークンの権限など）を報告に含めること
+- ブラウザを使うときは操作の回数を抑えること。ページの内容は `get_page_text` / `find` / `read_page` で読み、スクリーンショットは見た目を確かめる場面に限る。固定秒数の `wait` を挟まず、予測できる連続操作は `browser_batch` にまとめる。ローカル成果物の目視確認は、スクリプトの検査が通った後の仕上げに 1 回とし、直すたびに撮り直す反復をしない
+- Claude Code では PreToolUse hook `browser_gate.py` が、外部サイトを開く呼び出しを 1 セッションにつきサービス群ごとに 1 回だけ止めて、代わりの経路を案内する。ブラウザでしかできない場合は理由を書いて同じ呼び出しをもう一度実行すること。hook を避けるために別のブラウザや `open -a`、AppleScript へ回らないこと
 - Web ページの閲覧・操作でブラウザを使うときは、ユーザーが別のブラウザを指定した場合を除き、最初にユーザーの Brave Browser を試すこと（dotfiles ADR-0078）。Claude Code では Claude in Chrome（`mcp__claude-in-chrome__*`。接続先は Brave）を使い、複数のブラウザが接続されているときは `list_connected_browsers` で確認して Brave を選ぶこと
 - Brave を試す前に、アプリ内ブラウザ（Claude Desktop の browser pane、Codex App Browser など）や Google Chrome・Safari などの別ブラウザを開かないこと。`open -a` や AppleScript でブラウザを起動・操作するときも `Brave Browser` を対象にすること
 - 別のブラウザへ切り替えてよいのは、Brave を操作するツールが無い、再試行しても Brave に接続できない、Brave では開けないページである、のいずれかの場合だけとし、切り替える前に理由を 1 行でユーザーに伝えること。黙って切り替えないこと

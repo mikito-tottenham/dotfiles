@@ -81,6 +81,16 @@
             "timeout": 20
           }
         ]
+      },
+      {
+        "matcher": "mcp__claude-in-chrome__(navigate|browser_batch)|mcp__Claude_Browser__(navigate|browser_batch|preview_start)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hook=\"$HOME/.claude/hooks/browser_gate.py\"; [ -f \"$hook\" ] || exit 0; python3 \"$hook\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
