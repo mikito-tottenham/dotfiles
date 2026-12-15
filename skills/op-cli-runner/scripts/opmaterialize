@@ -365,7 +365,7 @@ upload_manifest() {
   if [ "$manifest_exists" = true ]; then
     if [ "$manifest_kind" = "field" ]; then
       # Secure Note manifest: rewrite notesPlain via the documented
-      # get -> template -> piped edit roundtrip so the TSV stays off argv.
+      # get -> template -> `op item edit --template` roundtrip so the TSV stays off argv.
       manifest_json="$work_dir/manifest.$$.json"
       manifest_next_json="$work_dir/manifest.$$.next.json"
       op item get "$manifest_item" --vault "$manifest_vault" --format json > "$manifest_json"
@@ -375,7 +375,7 @@ upload_manifest() {
           else .fields = ((.fields // []) + [{"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": $m}])
           end
         ' "$manifest_json" > "$manifest_next_json"
-      op item edit "$manifest_item" --vault "$manifest_vault" < "$manifest_next_json" >/dev/null
+      op item edit "$manifest_item" --vault "$manifest_vault" --template "$manifest_next_json" >/dev/null
       rm -f "$manifest_json" "$manifest_next_json"
     elif [ -n "$manifest_vault" ]; then
       op document edit "$manifest_item" "$manifest" --vault "$manifest_vault" --file-name "secrets-manifest.tsv" --title "$manifest_item" >/dev/null
@@ -394,7 +394,7 @@ upload_manifest() {
 add_field_secret() {
   # Store the file body as a Secure Note '$field_label' field. The secret
   # value stays off argv: it travels only through jq --rawfile and the
-  # documented get -> template -> piped edit roundtrip, with tmp files under
+  # documented get -> template -> `op item edit --template` roundtrip, with tmp files under
   # the umask-protected work_dir (same guarantee as restore).
   if op item get "$add_item" --vault "$add_vault" >/dev/null 2>&1; then
     field_item_action="updated"
@@ -411,7 +411,7 @@ add_field_secret() {
       else .fields = ((.fields // []) + [{"id": $label, "type": "CONCEALED", "label": $label, "value": $body}])
       end
     ' "$item_json" > "$item_next_json"
-  op item edit "$add_item" --vault "$add_vault" < "$item_next_json" >/dev/null
+  op item edit "$add_item" --vault "$add_vault" --template "$item_next_json" >/dev/null
   rm -f "$item_json" "$item_next_json"
   printf '%s\n' "$field_item_action field item: $add_item"
 }
