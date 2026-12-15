@@ -5,6 +5,8 @@ worked_at: 2026-10-05 JST
 agent_model: "Claude Opus 5.5 (claude-opus-5-5)"
 status: accepted
 related_adr: ["0048", "0055", "0060", "0063"]
+updated_at: 2026-12-15
+updated_by_agent_model: "Claude Opus 5.5 (claude-opus-5-5)"
 ---
 
 # ADR 0085: 個人 Gmail を読み取り専用の gws-account プロファイル `bail` として追加する
@@ -23,6 +25,8 @@ related_adr: ["0048", "0055", "0060", "0063"]
 amicitia の経費 skill（expense-receipt-ingest）は、個人 Gmail 側の処理を「送信元アカウント内で完結する Apps Script と共有フォルダ」で行う方針をとっている。
 
 ## Decision
+
+> 2026-12-15 の追記で、3 の有効化する API、4 のスコープ、6 の用途の限定を置き換えた。下の「初期設定の手順」と「確認手順」も、スコープと API に関する部分は追記のほうを正とする。
 
 1. プロファイル名を `bail`、config dir を `~/.config/gws/accounts/bail/` とする。`gws-account` ラッパーは変更しない。プロファイル名を引数で受ける既存の仕組みで足りる。
 2. GCP プロジェクトは、個人 Gmail アカウント自身が所有する新規プロジェクト（組織なし）にする。既存プロジェクトには足さない。
@@ -119,3 +123,21 @@ gws-account bail gmail users messages list --params '{"userId":"me","q":"from:em
 3. `messages` が 1 件返る。
 
 7 日後以降は `token_valid` が `false` になる。そのときは手順 10 をもう一度行い、上の確認をやり直す。
+
+## 追記（2026-12-15）: 読み取り専用をやめ、Gmail 以外の API にも使う
+
+- ユーザーの決定（2026-12-15）: `bail` を Gmail の読み取り専用に限らず、ほかのプロファイルと同じ広さで使う。きっかけは「すべての Google アカウントにアクセスできないのか」という問いである。初期設定が済んでいなかったため、`bail` の config dir は空のままだった。
+- 今回の設定は次のとおり。Google Cloud Console の操作は、ユーザーのチャットでの承認を受けて Agent が Claude in Chrome で行った。ユーザーデータに関するポリシーへの同意と OAuth の許可はユーザーが行った。
+  - プロジェクト `gws-bail-claude`（組織なし、個人 Gmail が所有）。
+  - 同意画面は External・テスト。テストユーザーは本人の個人 Gmail だけ。ここは Decision 3 と変わらない。
+  - 有効にした API: Gmail、Drive、Calendar、Docs、Sheets、Slides。
+  - クライアントの種類はデスクトップ アプリ（名前 `gws-cli bail`）。
+- スコープは、`--scopes` を付けない `gws-account bail auth login` の選択画面で既定の 9 個をすべて選んだ。`drive`、`spreadsheets`、`gmail.modify`、`calendar`、`documents`、`presentations`、`tasks`、`pubsub`、`cloud-platform` である。Tasks API と Pub/Sub API は有効にしていない。使うときに有効にする。
+- 置き換えるのは Decision 3 の「有効にする API は Gmail API だけ」、Decision 4 のスコープ、Decision 6 の用途の限定と「書き込みをしない」の 3 点である。書き込みは、ほかのプロファイルと同じく、ユーザーが指示した操作だけに限る（共通ルール）。
+- 次の点は変えない。
+  - Decision 1・2・7。
+  - テスト公開。refresh token は最後のログインから 7 日で失効する。
+  - Decision 5。`client_secret.json` だけを 1Password に置き、`credentials.json` は export しない。
+- 個人カレンダーは `bail` で直接操作できるようになった。`amicitia` 経由の経路（owner 権限）も残る。
+- 確認結果（2026-12-15）: `auth status` は `token_valid: true`。Gmail の `users.getProfile`、Drive の `files.list`、Calendar の `calendarList.list` がいずれも成功した。
+- 初期設定の途中で、`opmaterialize add` の不具合が見つかった。op 2.42.0 では `op item edit` に JSON を `<` のリダイレクトで渡しても反映されず、項目に中身が入らないまま manifest も更新されなかった。`--template` で渡すように直し、手順 9 の `opmaterialize diff` で `bail/client_secret.json` が `unchanged` になることを確認した。
