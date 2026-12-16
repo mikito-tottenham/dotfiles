@@ -1,6 +1,6 @@
 ---
 title: "Skill Install Manifest"
-updated_at: 2026-10-23
+updated_at: 2026-12-16
 ---
 
 # Skill Install Manifest
@@ -58,7 +58,7 @@ gh skill install . task-sweep --from-local --agent claude-code --scope user
 
 ### Codex
 
-> `gh skill install --agent codex` は `~/.agents/skills/`（universal 先）に書き、`~/.codex/skills/` には書かない（2026-09-15 実測、gh skill preview）。Codex は両方を読むため、install 後に `~/.codex/skills/<skill>/` を `rsync -a --delete ~/.agents/skills/<skill>/ ~/.codex/skills/<skill>/` で同期し、二重化と stale を防ぐこと。
+> `gh skill install --agent codex` は `~/.agents/skills/`（universal 先）に書き、`~/.codex/skills/` には書かない（2026-09-15 実測、gh skill preview）。Codex は両方を読むので、同じ skill を `~/.codex/skills/` にも置くと一覧に二重に出る（2026-12-16 実測）。`~/.codex/skills/` へはコピーしないこと（ADR-0087）。
 
 
 ```bash
@@ -92,6 +92,7 @@ gh skill install . task-sweep --from-local --agent codex --scope user
 - 2026-10-03: `pdf-extract` の script は兄弟 skill `codex-cli-runner` を呼ぶが、Codex の一覧には `codex-cli-runner` を入れていない。Codex 親では script を使わず自分で抽出する（SKILL.md の「Codex 親の場合」節。model_registry の Self-Elision）
 - 2026-10-23: 2026-10 の Skill 統合（ADR-0072）で first-party を 33 本 + 未マージ 1 本 → 21 本（Claude Code / Codex 各 20 本。差分は codex-cli-runner / claude-cli-runner）にした。統合 2 件（5 本 → 2 本）: `code-evaluator` + `docs-evaluator` + `docs-entrypoint-check` → `repo-evaluator`、`soundcore-minutes` + `meeting-minutes-ingest` → `meeting-minutes`。吸収 5 件: `auth-preflight` → `op-cli-runner`、`multi-account-scheduling` → `gws-cli-runner`、`external-report` → `doc-grill`、`agent-env-parity` → `skill-manager`（`parity` コマンド）、`ghq-repo-placement` → `agents-common.md` の 1 行。削除 5 件: `gemini-cli-runner` / `copilot-cli-runner` / `agent-orchestration-evaluator` / `model-tuning` / `ai-usage-coach`（固有内容は `agent-orchestrator` の references へ移設）。`task-sweep`（ADR-0070、未マージ worktree）は会社固有値を repo 側 profile に分離して取り込んだ。`onepassword-secret-materialize` は `op-cli-runner` への吸収を見送り維持（別セッションがラッパーを編集中）。撤去 15 本の記録は下記「撤去済み（first-party）」
 - 2026-10-23: ADR-0072 で見送った `onepassword-secret-materialize` を `op-cli-runner` へ吸収した（ADR-0076）。本文は `skills/op-cli-runner/references/materialize.md`、script は `skills/op-cli-runner/scripts/opmaterialize` へ移し、`~/.local/bin/opmaterialize` の探索先も `op-cli-runner` に改めた（旧 path へのフォールバックは置かない）。repo ローカルの同名 skill（`.claude/skills/`）は publisher 版の旧版で固有手順が無かったため削除した。first-party は 21 本 → 20 本（Claude Code / Codex 各 19 本）
+- 2026-12-16: Codex の配備先を `~/.agents/skills` だけにした（ADR-0087）。`~/.codex/skills` にあった同名コピーは `scripts/deploy-skills` が `~/.local/share/skill-retired/<date>/codex-skills/` へ退避する。上の履歴にある rsync の手順は使わない
 
 ### 撤去済み（first-party）
 
@@ -132,11 +133,11 @@ done
 cp "$HOME/.agents/.skill-lock.json" "$d/skill-lock.json.bak"
 ```
 
-退避後は manifest どおり `gh skill install`（Codex は rsync まで）をやり直し、`skill-manager` の `doctor` で `retired_skills` / `first_party_sync` が NO_ISSUES であることを確認する。2026-10-23 以降は `scripts/deploy-skills`（`chezmoi apply` 経由）がこの表と撤去済み見出しを読み、該当ディレクトリを同じ退避先へ自動で mv する（`~/.agents/.skill-lock.json` の整理は引き続き手動）。
+退避後は manifest どおり `gh skill install` をやり直し、`skill-manager` の `doctor` で `retired_skills` / `first_party_sync` が NO_ISSUES であることを確認する。2026-10-23 以降は `scripts/deploy-skills`（`chezmoi apply` 経由）がこの表と撤去済み見出しを読み、該当ディレクトリを同じ退避先へ自動で mv する（`~/.agents/.skill-lock.json` の整理は引き続き手動）。
 
 ## Third-party external skills
 
-third-party external skill はここへ追加で列挙する。有効な skill は先頭に、撤去済み skill は撤去記録と再導入条件として後ろに残す。撤去済み skill がまだ `~/.claude/skills` / `~/.codex/skills` に残っている場合は `gh skill remove <name> --agent <agent> --scope user` で外すか、`~/.local/share/skill-retired/<date>/` へ退避（移動）する。
+third-party external skill はここへ追加で列挙する。有効な skill は先頭に、撤去済み skill は撤去記録と再導入条件として後ろに残す。撤去済み skill がまだ `~/.claude/skills` / `~/.agents/skills` / `~/.codex/skills` に残っている場合は `gh skill remove <name> --agent <agent> --scope user` で外すか、`~/.local/share/skill-retired/<date>/` へ退避（移動）する。
 
 ### `natural-japanese`
 
@@ -165,8 +166,6 @@ gh skill install coji/natural-japanese skills/natural-japanese --pin 9a78a429640
 gh skill install coji/natural-japanese skills/natural-japanese --pin 9a78a42964096da509b8f3e011f0085a5f080151 --agent codex --scope user
 gh skill install RobTar97/japanese-writing-skills skills/japanese-business-writing --pin e4b1700464219c60da786f005a061bccffbbd4e3 --agent claude-code --scope user
 gh skill install RobTar97/japanese-writing-skills skills/japanese-business-writing --pin e4b1700464219c60da786f005a061bccffbbd4e3 --agent codex --scope user
-rsync -a --delete ~/.agents/skills/natural-japanese/ ~/.codex/skills/natural-japanese/
-rsync -a --delete ~/.agents/skills/japanese-business-writing/ ~/.codex/skills/japanese-business-writing/
 ```
 
 pin を上げるとき、skill を追加・削除するときは、この節と `scripts/skill-lists.sh` の `third_party_pins` を同時に更新する（`scripts/deploy-skills` の preflight が一致を検査する。`bootstrap-web` / `verify-cloud-parity` は `skill-lists.sh` を読むので個別更新は不要）。`scripts/deploy-skills` は配備コピーの `metadata.github-pinned` が同じ SHA なら skip し、違えば `rm -rf` してから上記と同じ `gh skill install --pin` を実行する（公開 repo の匿名取得で、GitHub 認証は不要）。

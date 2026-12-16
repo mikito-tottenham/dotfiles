@@ -1,7 +1,7 @@
 # model_registry.yaml — role / tier → provider/model/config/実行モードの正本 (resolver)
 #
 # 正本: dotfiles repo `skills/agent-orchestrator/rules/model_registry.yaml`
-# 配備先 (~/.claude/skills/... または ~/.codex/skills/...) は
+# 配備先 (~/.claude/skills/... または ~/.agents/skills/...) は
 # `gh skill install` の生成物。編集は必ず正本側で行い、再 install で反映する。
 #
 # 契約:

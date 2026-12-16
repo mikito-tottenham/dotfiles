@@ -1,6 +1,10 @@
 {{ template "agents-common.md" . }}
 # Codex 固有ルール
 
+## ~/Claude 配下での作業
+
+- `~/Claude` 配下のリポジトリや worktree で作業するときは、最初に `~/Claude/AGENTS.md` を読み、組織とアカウントの対応表などの指示に従うこと。Codex は git root より上の `AGENTS.md` を自動では読み込まない（2026-12-16 実測、ADR-0087）。`~/Claude` 直下で起動して既に読み込まれている場合と、ファイルが無い環境では不要
+
 ## Config / Trust 運用
 
 - Codex の repo enforcement 用 hook は repo ローカル `.codex/hooks.json` を正本とし、`~/.codex/hooks.json` は個人通知などのグローバル用途だけに使うこと

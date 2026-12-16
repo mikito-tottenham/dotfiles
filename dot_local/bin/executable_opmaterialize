@@ -4,7 +4,7 @@ set -eu
 # op-cli-runner skill 同梱の scripts/opmaterialize を探して実行する薄いラッパー。
 # 統合前の旧 skill の path へはフォールバックしない (ADR-0076)。
 for candidate in \
-  "$HOME/.codex/skills/op-cli-runner/scripts/opmaterialize" \
+  "$HOME/.agents/skills/op-cli-runner/scripts/opmaterialize" \
   "$HOME/.claude/skills/op-cli-runner/scripts/opmaterialize"
 do
   if [ -f "$candidate" ]; then

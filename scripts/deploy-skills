@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy-skills: 配布 skill をローカルの 3 配備先 (~/.claude/skills, ~/.agents/skills, ~/.codex/skills)
+# deploy-skills: 配布 skill をローカルの 2 配備先 (Claude Code: ~/.claude/skills, Codex: ~/.agents/skills)
 # へ揃える。通常は chezmoi apply (run_onchange_after_deploy-skills.sh.tmpl) から呼ばれ、
 # 手動復旧では直接実行する。冪等で、複数回実行しても結果は同じ。
 #
@@ -14,10 +14,13 @@
 #   3. first-party: 配備先の既存ディレクトリを rm -rf してから
 #      `gh skill install . <skill> --from-local --agent <agent> --scope user -f` を source root で実行する
 #      (-f だけでは正本から消えたファイルが配備先に残る。2026-10-23 実測)。Codex は
-#      ~/.agents/skills に入るので、~/.codex/skills へ rsync -a --delete で同期する。
+#      ~/.agents/skills に入る。Codex は ~/.codex/skills も読むため、同じ skill をそこへ置くと一覧に
+#      二重に出る。旧版が作ったコピーは 5 で退避する (ADR-0087)。
 #   4. third-party: skill-lists.sh の pin (commit SHA) どおり
 #      `gh skill install <owner/repo> <path> --pin <sha> --agent <agent> --scope user -f` で入れる。
 #      配備コピーの metadata.github-pinned が同じ SHA なら skip する。
+#   5. 二重配備の解消: ~/.agents/skills に有効な配備がある skill だけ、~/.codex/skills の同名コピーを
+#      2 と同じ退避先へ mv する。Codex 同梱 (.system / hatch-pet 等) は触らない。
 #
 # gh について: ここで使う `gh skill install` は --from-local も --pin 付きの公開 repo 取得も
 # GitHub 認証を要求しない (公開 repo は匿名 git 取得。2026-10-23 実測)。そのため共通ルールの
@@ -41,7 +44,7 @@ DRY_RUN=false
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) printf 'deploy-skills: unknown option: %s\n' "$arg" >&2; exit 1 ;;
   esac
 done
@@ -95,7 +98,6 @@ if ! command -v gh >/dev/null 2>&1; then
     die "gh が見つからない。導入: brew install gh (Brewfile に含まれる) または https://cli.github.com を参照し、再度 chezmoi apply か scripts/deploy-skills を実行すること"
   fi
 fi
-command -v rsync >/dev/null 2>&1 || die "rsync が見つからない (Codex の ~/.codex/skills 同期に必要)"
 
 # manifest の install 行 (doctor_data.py の INSTALL_LINE と同じ形) を集合にして skill-lists.sh と比較する。
 manifest_first_party() { # $1=agent
@@ -225,10 +227,6 @@ gh_install() { # $@ = gh skill install の引数。source root で実行し、�
   GH_ERR="$(printf '%s\n' "$err" | tail -1)"
   return 1
 }
-sync_codex_mirror() { # $1=name
-  run mkdir -p "$CODEX_DIR"
-  run rsync -a --delete "$AGENTS_DIR/$1/" "$CODEX_DIR/$1/"
-}
 install_first_party() { # $1=agent $2=dest $3.. names
   local agent="$1" dest="$2"; shift 2
   local n=$# i=0 s
@@ -239,7 +237,6 @@ install_first_party() { # $1=agent $2=dest $3.. names
     [ -d "$dest/$s" ] && run rm -rf "${dest:?}/$s"
     if gh_install . "$s" --from-local --agent "$agent" --scope user -f; then
       installed+=("$agent:$s")
-      if [ "$agent" = codex ]; then sync_codex_mirror "$s" || record_fail "[$agent $i/$n] $s: ~/.codex/skills への rsync に失敗"; fi
       log "  [$i/$n] $VERB $s"
     else
       record_fail "[$agent $i/$n] $s: gh skill install 失敗: ${GH_ERR:-unknown}"
@@ -261,7 +258,6 @@ if [ "$GH_OK" = true ] || [ "$DRY_RUN" = true ]; then
   verify_sample_local_path claude-code "$CLAUDE_DIR" "${claude_skills[0]}"
   install_first_party codex "$AGENTS_DIR" "${codex_skills[@]}"
   verify_sample_local_path codex "$AGENTS_DIR" "${codex_skills[0]}"
-  verify_sample_local_path codex "$CODEX_DIR" "${codex_skills[0]}"
 fi
 
 # ---- 4. third-party ---------------------------------------------------------
@@ -285,17 +281,13 @@ install_third_party() {
         record_fail "[third-party $i/$n] claude-code $name: gh skill install 失敗 (network?): ${GH_ERR:-unknown}"
       fi
     fi
-    # codex (~/.agents/skills + ~/.codex/skills mirror)
-    if pinned_matches "$AGENTS_DIR" "$name" "$sha" && pinned_matches "$CODEX_DIR" "$name" "$sha"; then
+    # codex (~/.agents/skills)
+    if pinned_matches "$AGENTS_DIR" "$name" "$sha"; then
       skipped+=("codex:$name"); log "  [$i/$n] skip codex $name (pinned ${sha:0:7})"
     else
       [ -d "$AGENTS_DIR/$name" ] && run rm -rf "${AGENTS_DIR:?}/$name"
       if gh_install "$repo" "$path" --pin "$sha" --agent codex --scope user -f; then
-        if sync_codex_mirror "$name"; then
-          installed+=("codex:$name"); log "  [$i/$n] $VERB codex $name @${sha:0:7}"
-        else
-          record_fail "[third-party $i/$n] codex $name: ~/.codex/skills への rsync に失敗"
-        fi
+        installed+=("codex:$name"); log "  [$i/$n] $VERB codex $name @${sha:0:7}"
       else
         record_fail "[third-party $i/$n] codex $name: gh skill install 失敗 (network?): ${GH_ERR:-unknown}"
       fi
@@ -305,6 +297,29 @@ install_third_party() {
 if [ "$GH_OK" = true ] || [ "$DRY_RUN" = true ]; then
   install_third_party
 fi
+
+# ---- 5. ~/.codex/skills の二重コピーを退避 (削除しない) ------------------------
+retire_codex_duplicates() {
+  local name p dest names=("${codex_skills[@]}")
+  for p in ${third_party_pins[@]+"${third_party_pins[@]}"}; do names+=("${p##*|}"); done
+  for name in "${names[@]}"; do
+    [ -d "$CODEX_DIR/$name" ] || continue
+    if [ ! -f "$AGENTS_DIR/$name/SKILL.md" ]; then
+      warn "~/.agents/skills/$name が無いため ~/.codex/skills/$name を残す"
+      continue
+    fi
+    dest="$RETIRE_ROOT/codex-skills/$name"
+    [ -e "$dest" ] && dest="$dest.$(date +%H%M%S)"
+    log "  retire: $CODEX_DIR/$name -> $dest (~/.agents/skills と二重)"
+    if run mkdir -p "$RETIRE_ROOT/codex-skills" && run mv "$CODEX_DIR/$name" "$dest"; then
+      retired+=("codex-skills/$name")
+    else
+      record_fail "退避に失敗: $CODEX_DIR/$name"
+    fi
+  done
+}
+log "~/.codex/skills の二重コピーを確認中"
+retire_codex_duplicates
 
 # ---- summary ----------------------------------------------------------------
 ELAPSED=$(( $(date +%s) - START_TS ))

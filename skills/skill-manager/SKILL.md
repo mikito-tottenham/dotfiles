@@ -77,7 +77,7 @@ First-party skills (this repository's `skills/`) are installed with `gh skill in
 - `docs/skills-install-manifest.md` is the list of what to install; its `.` means that root, not the current directory.
 - `doctor` flags installs whose `metadata.local-path` is outside `<chezmoi source-path>/skills` as `SOURCE_PATH_STALE`; fix them by reinstalling from the correct root with `--force`, not by editing the installed copy.
 - `doctor` also flags installs whose `metadata.local-path` points into a `.claude/worktrees/` branch worktree, or anywhere outside the `chezmoi source-path` checkout, as `source_branch` warnings (`SOURCE_BRANCH_WORKTREE` / `SOURCE_BRANCH_OUTSIDE_SOURCE`) across `~/.claude/skills`, `~/.agents/skills`, and `~/.codex/skills`. A worktree install is acceptable while the branch is under review; reinstall from the publisher source once it merges.
-- `doctor` also cross-checks the install manifest against `~/.claude/skills`, `~/.agents/skills`, and `~/.codex/skills`: skills the manifest marks retired but still deployed (`retired_skills`), and deployed copies that drift from the publisher source or a `~/.codex/skills` mirror that missed the manifest's rsync step (`first_party_sync`). Remediation steps are in `references/commands.md` under `doctor`.
+- `doctor` also cross-checks the install manifest against `~/.claude/skills`, `~/.agents/skills`, and `~/.codex/skills`: skills the manifest marks retired but still deployed (`retired_skills`), and deployed copies that drift from the publisher source or a `~/.codex/skills` copy that duplicates `~/.agents/skills` and makes Codex list the skill twice (`first_party_sync`). Remediation steps are in `references/commands.md` under `doctor`.
 
 ## Command routing
 
@@ -107,7 +107,7 @@ bash <skill-dir>/scripts/executable_list.sh            # inventory JSON (add --f
 bash <skill-dir>/scripts/executable_doctor.sh          # checks JSON with summary/pass/warn/fail
 ```
 
-`<skill-dir>` is `skills/skill-manager` in the publisher source or the installed directory under `~/.claude/skills` / `~/.codex/skills`; the installed copy keeps the `executable_` filename prefix and no execute bit, so invoke through `bash`. Both scripts print JSON to stdout and never modify state; `doctor` writes progress lines to stderr. Override home directories with `SKILL_MANAGER_CLAUDE_HOME` / `SKILL_MANAGER_CODEX_HOME` / `SKILL_MANAGER_AGENTS_HOME`, and the install manifest with `SKILL_MANAGER_MANIFEST`, when auditing another layout.
+`<skill-dir>` is `skills/skill-manager` in the publisher source or the installed directory under `~/.claude/skills` / `~/.agents/skills`; the installed copy keeps the `executable_` filename prefix and no execute bit, so invoke through `bash`. Both scripts print JSON to stdout and never modify state; `doctor` writes progress lines to stderr. Override home directories with `SKILL_MANAGER_CLAUDE_HOME` / `SKILL_MANAGER_CODEX_HOME` / `SKILL_MANAGER_AGENTS_HOME`, and the install manifest with `SKILL_MANAGER_MANIFEST`, when auditing another layout.
 
 ## Inventory rules
 

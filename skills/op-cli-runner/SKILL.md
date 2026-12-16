@@ -25,7 +25,7 @@ With the 1Password desktop app integration, `op whoami` never shows the authoriz
 
 ## Wrapper
 
-Use the bundled wrapper instead of raw `op` for non-trivial work. Resolve `<skill-dir>` from the location of this `SKILL.md` (the installed skill directory, for example `~/.claude/skills/op-cli-runner` or `~/.codex/skills/op-cli-runner`):
+Use the bundled wrapper instead of raw `op` for non-trivial work. Resolve `<skill-dir>` from the location of this `SKILL.md` (the installed skill directory, for example `~/.claude/skills/op-cli-runner` or `~/.agents/skills/op-cli-runner`):
 
 ```bash
 python3 <skill-dir>/scripts/run_op_cli.py \
@@ -78,7 +78,7 @@ The script is read-only and, by default, never triggers a 1Password authorizatio
 
 To save, register, diff, or restore file-based secrets (VPN configs, dotenv files, private subagent definitions, and other files declared in the `Secrets Manifest` of the `Dotfiles Secrets` vault), read `references/materialize.md` first. It holds the manifest layout, the `out_path` rule (final deployed path, never a chezmoi source path), the one-file-per-`add` rule, and the restore and `--force` policy.
 
-The tool is `scripts/opmaterialize` in this skill. `~/.local/bin/opmaterialize` (deployed by `chezmoi apply`) runs it from `~/.codex/skills/op-cli-runner`, `~/.claude/skills/op-cli-runner`, or `skills/op-cli-runner` under `chezmoi source-path`, in that order. The Restore Pattern below runs it through the wrapper.
+The tool is `scripts/opmaterialize` in this skill. `~/.local/bin/opmaterialize` (deployed by `chezmoi apply`) runs it from `~/.agents/skills/op-cli-runner`, `~/.claude/skills/op-cli-runner`, or `skills/op-cli-runner` under `chezmoi source-path`, in that order. The Restore Pattern below runs it through the wrapper.
 
 ## Restore Pattern
 

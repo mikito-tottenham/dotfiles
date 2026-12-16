@@ -94,7 +94,7 @@ log "skill を検査中 (claude:${#claude_skills[@]} + third-party / codex:${#co
 # shellcheck disable=SC2086
 check_skills "$HOME/.claude/skills" claude "${claude_skills[@]}" $THIRD_PARTY_SKILLS
 # shellcheck disable=SC2086
-check_skills "$HOME/.codex/skills" codex "${codex_skills[@]}" $THIRD_PARTY_SKILLS
+check_skills "$HOME/.agents/skills" codex "${codex_skills[@]}" $THIRD_PARTY_SKILLS
 
 # ---------- 2. CLI ----------
 log "CLI を検査中"

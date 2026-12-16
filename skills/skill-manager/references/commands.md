@@ -21,7 +21,7 @@ Preferred steps:
 1. Scan vendored/manual and directly installed skill directories
    - global: `~/.claude/skills/*/SKILL.md`
    - project: `<git-root>/.claude/skills/*/SKILL.md`
-   - codex global: `~/.codex/skills/*/SKILL.md` and `~/.codex/skills/*`
+   - codex global: `~/.agents/skills/*/SKILL.md` (where `gh skill install --agent codex` writes) and `~/.codex/skills/*/SKILL.md` (bundled or manual installs)
    - codex project: `<git-root>/.agents/skills/*`
 2. Scan plugin inventories separately
    - Claude marketplace: `~/.claude/plugins/installed_plugins.json`, `known_marketplaces.json`, marketplace manifest
@@ -161,7 +161,7 @@ Script-backed checks (`scripts/executable_doctor.sh`) also emit a `source_drift`
 - `LOCAL_PATH_MISSING` (fail): the recorded path no longer exists
 - `SOURCE_PATH_UNRESOLVED` (warn): neither `chezmoi source-path` nor `SKILL_MANAGER_SOURCE_PATH` resolved, so the check was skipped
 
-Without the script, do the same check by hand: `chezmoi source-path`, then `grep -h 'local-path' ~/.claude/skills/*/SKILL.md ~/.codex/skills/*/SKILL.md` and compare prefixes.
+Without the script, do the same check by hand: `chezmoi source-path`, then `grep -h 'local-path' ~/.claude/skills/*/SKILL.md ~/.agents/skills/*/SKILL.md` and compare prefixes.
 
 `source_branch` complements `source_drift` by asking where the recorded path came from, across `~/.claude/skills`, `~/.agents/skills`, and `~/.codex/skills`:
 - `SOURCE_BRANCH_OK`: `metadata.local-path` is under the `chezmoi source-path` checkout and not inside a branch worktree
@@ -177,14 +177,14 @@ The script also cross-checks retirement declarations and Codex sync across `~/.c
   - `RETIRED_IN_LOCK` (warn): `~/.agents/.skill-lock.json` still has an entry for a retired skill
   - `MANIFEST_UNRESOLVED` (warn): no manifest found, so retirement checks were skipped
 - `first_party_sync`:
-  - `FIRST_PARTY_MISSING` (fail): the manifest installs the skill for an agent (`codex` covers both `~/.agents/skills` and `~/.codex/skills`) but the directory is missing
+  - `FIRST_PARTY_MISSING` (fail): the manifest installs the skill for an agent (`codex` means `~/.agents/skills`) but the directory is missing
   - `FIRST_PARTY_CONTENT_STALE` (warn): the deployed copy differs from the publisher source (description, body, or any bundled file; install-time `metadata` is ignored)
-  - `CODEX_MIRROR_STALE` (warn): `~/.codex/skills/<name>` differs from `~/.agents/skills/<name>`, i.e. the manifest's rsync step was skipped after `gh skill install --agent codex`
+  - `CODEX_DUPLICATE_COPY` (warn): the skill exists in both `~/.agents/skills` and `~/.codex/skills`; Codex reads both and lists it twice
 
 Remediation stays user-approved and follows the repository policy, not this skill:
 
 1. Retired skills: move each flagged directory out of all three deployment directories into a dated retire directory (or `gh skill remove <name> --agent <agent> --scope user`). For `RETIRED_IN_LOCK`, back up the lock file first and remove only the matching entries with a JSON-aware tool (`jq` / `python3`), never by text substitution.
-2. Codex sync: from `cd "$(chezmoi source-path)"`, rerun the manifest's Codex block (`gh skill install . <name> --from-local --agent codex --scope user --force`), then `rsync -a --delete ~/.agents/skills/<name>/ ~/.codex/skills/<name>/` per skill. Copy the existing `~/.codex/skills/<name>` aside first if it may hold local edits. Leave Codex-only skills (e.g. bundled ones such as `hatch-pet`) and `.system` untouched.
+2. Codex sync: from `cd "$(chezmoi source-path)"`, rerun the manifest's Codex block (`gh skill install . <name> --from-local --agent codex --scope user --force`), then move any `~/.codex/skills/<name>` with the same name into the dated retire directory. `scripts/deploy-skills` does both. Leave Codex-only skills (e.g. bundled ones such as `hatch-pet`) and `.system` untouched.
 3. Rerun `doctor` and confirm `retired_skills` and `first_party_sync` report `NO_ISSUES`.
 
 ### `parity`
@@ -199,7 +199,7 @@ Premises:
 | Aspect | Check | Runs | Remediation owner |
 |---|---|---|---|
 | Source checkout vs origin | `git -C "$(chezmoi source-path)" fetch origin`, then `git -C "$(chezmoi source-path)" rev-list --left-right --count HEAD...origin/HEAD` and `git status --short` | local | user decision (pull / push need approval) |
-| Skill deployment (retired skills still deployed, drift from source, `~/.codex/skills` mirror gaps, branch-worktree installs) | `doctor` (`retired_skills` / `first_party_sync` / `source_drift` / `source_branch`) | local | `doctor` remediation steps above |
+| Skill deployment (retired skills still deployed, drift from source, duplicate `~/.codex/skills` copies, branch-worktree installs) | `doctor` (`retired_skills` / `first_party_sync` / `source_drift` / `source_branch`) | local | `doctor` remediation steps above |
 | Local dotfiles (Claude / Codex config and other managed files) vs the real files | `scripts/chezmoi-drift` (no arguments) and `scripts/chezmoi-drift --check-ignore` | local | dotfile-update skill; `--apply` / `--restore` change state and need approval |
 | Cloud environment reproduction (skills / CLIs / MCP / presence of secrets) | `scripts/verify-cloud-parity --json` | inside a cloud session (locally, cloud-only items show `N/A`) | keep `scripts/skill-lists.sh` and `docs/skills-install-manifest.md` in sync (dotfiles `AGENTS.md`, skill management section) |
 
@@ -223,7 +223,7 @@ Never print secret values. `verify-cloud-parity` reports only the presence of se
 
 Compatibility command for repo-managed mirroring into Codex.
 Do not use this as the default way to understand whether a skill is healthy in Codex.
-The standard Codex path is a valid install under `~/.codex/skills` or `.agents/skills`, including direct copies created by `gh skill install`.
+The standard Codex path is a valid install under `~/.agents/skills` (global) or `.agents/skills` (project), including direct copies created by `gh skill install`.
 
 Use only for skills whose policy is explicitly `mirror`.
 Do not assume all Claude skills should sync into Codex.
