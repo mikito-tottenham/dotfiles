@@ -77,6 +77,7 @@ def codex_status(name: str, scope: str) -> str:
         scope=scope,
         git_root=GIT_ROOT,
         codex_home=CODEX_HOME,
+        agents_home=AGENTS_HOME,
         global_links=GLOBAL_LINKS,
         project_links=PROJECT_LINKS,
         system_skills=SYSTEM_SKILLS,
@@ -313,7 +314,7 @@ def check_first_party_source_drift() -> None:
         add_check("source_drift", "warn", "SOURCE_PATH_UNRESOLVED", "", f"publisher source path unresolved ({how}); set SKILL_MANAGER_SOURCE_PATH to enable stale detection", "source-path", "global")
         return
     expected_root = (source_path / "skills").resolve()
-    for agent, skills_dir in (("claude-code", CLAUDE_HOME / "skills"), ("codex", CODEX_HOME / "skills")):
+    for agent, skills_dir in (("claude-code", CLAUDE_HOME / "skills"), ("agents", AGENTS_HOME / "skills"), ("codex", CODEX_HOME / "skills")):
         if not skills_dir.exists():
             continue
         for path in sorted(skills_dir.iterdir()):
@@ -482,7 +483,7 @@ def diff_prints(expected: dict[str, str], actual: dict[str, str]) -> list[str]:
 
 
 def check_first_party_sync() -> None:
-    """Compare deployed first-party copies with the publisher source, and ~/.codex/skills with its ~/.agents/skills mirror."""
+    """Compare deployed first-party copies with the publisher source, and flag ~/.codex/skills copies that duplicate ~/.agents/skills."""
     source_path, how = resolve_source_path()
     if source_path is None or not (source_path / "skills").is_dir():
         add_check("first_party_sync", "warn", "SOURCE_PATH_UNRESOLVED", "", f"publisher source unresolved ({how})", "source-path", "global")
@@ -500,7 +501,8 @@ def check_first_party_sync() -> None:
             deployed = skills_dir / name
             subject = f"{agent}:{name}"
             manifest_agent = "codex" if agent in {"agents", "codex"} else agent
-            expected = name in expected_by_agent.get(manifest_agent, set())
+            # `gh skill install --agent codex` writes ~/.agents/skills; ~/.codex/skills must stay empty of first-party copies.
+            expected = agent != "codex" and name in expected_by_agent.get(manifest_agent, set())
             if not valid_skill_target(deployed):
                 if expected:
                     add_check("first_party_sync", "fail", "FIRST_PARTY_MISSING", deployed, f"manifest installs {name} for {manifest_agent} but {deployed} is missing", subject, "global")
@@ -509,11 +511,9 @@ def check_first_party_sync() -> None:
             if changed:
                 stale_agents.append(agent)
                 add_check("first_party_sync", "warn", "FIRST_PARTY_CONTENT_STALE", deployed, f"differs from publisher source in {', '.join(changed[:8])}{' ...' if len(changed) > 8 else ''}; reinstall from `chezmoi source-path` with --force", subject, "global")
-        mirror_src, mirror_dst = AGENTS_HOME / "skills" / name, CODEX_HOME / "skills" / name
-        if valid_skill_target(mirror_src) and valid_skill_target(mirror_dst):
-            changed = diff_prints(skill_fingerprint(mirror_src), skill_fingerprint(mirror_dst))
-            if changed:
-                add_check("first_party_sync", "warn", "CODEX_MIRROR_STALE", mirror_dst, f"~/.codex/skills/{name} differs from ~/.agents/skills/{name} in {', '.join(changed[:8])}; rerun the manifest rsync step", f"codex:{name}", "global")
+        duplicate = CODEX_HOME / "skills" / name
+        if valid_skill_target(AGENTS_HOME / "skills" / name) and valid_skill_target(duplicate):
+            add_check("first_party_sync", "warn", "CODEX_DUPLICATE_COPY", duplicate, f"Codex lists {name} twice because it is also in ~/.agents/skills; rerun scripts/deploy-skills to retire the ~/.codex/skills copy", f"codex:{name}", "global")
         log(f"first_party_sync: [{i}/{total}] {name} stale={stale_agents or 'none'}")
     add_pass_if_empty("first_party_sync", "deployed first-party skills match the publisher source", "global", "first-party")
 
@@ -559,8 +559,9 @@ def check_codex_presence() -> None:
         add_codex_presence_check("codex_presence", link_name, "global", link_path)
         seen_global.add(link_name)
 
-    global_skills_dir = CODEX_HOME / "skills"
-    if global_skills_dir.exists():
+    for global_skills_dir in (AGENTS_HOME / "skills", CODEX_HOME / "skills"):
+        if not global_skills_dir.exists():
+            continue
         for path in sorted(global_skills_dir.iterdir()):
             if path.name.startswith(".") or path.name in seen_global or path.name in SYSTEM_SKILLS:
                 continue

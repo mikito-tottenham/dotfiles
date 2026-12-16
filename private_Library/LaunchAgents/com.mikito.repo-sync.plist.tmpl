@@ -18,6 +18,11 @@
     <dict>
         <key>PATH</key>
         <string>{{ .chezmoi.homeDir }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+{{- if stat (joinPath .chezmoi.homeDir "Claude") }}
+        <!-- launchd は ~/.zshenv を読まないため、対話シェルと同じ ghq root を渡す (ADR-0087) -->
+        <key>GHQ_ROOT</key>
+        <string>{{ .chezmoi.homeDir }}/Claude/ghq</string>
+{{- end }}
     </dict>
     <key>StartInterval</key>
     <integer>3600</integer>

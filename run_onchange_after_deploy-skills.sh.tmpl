@@ -1,7 +1,7 @@
 #!/bin/bash
-# 配布 skill の配備・撤去・Codex 同期を chezmoi apply に統合する (ADR-0073)。
+# 配布 skill の配備・撤去を chezmoi apply に統合する (ADR-0073)。
 # 下の hash のどれかが変わる (= skill の期待リスト、配備 script、skills/ ツリーの内容が変わる) たびに
-# 再実行され、新しいマシンでも `chezmoi apply` だけで ~/.claude/skills・~/.agents/skills・~/.codex/skills が揃う。
+# 再実行され、新しいマシンでも `chezmoi apply` だけで ~/.claude/skills・~/.agents/skills が揃う。
 # 本体は scripts/deploy-skills (冪等)。手動復旧や dry-run はそれを直接実行する。
 #
 # skill-lists hash:  {{ include "scripts/skill-lists.sh" | sha256sum }}

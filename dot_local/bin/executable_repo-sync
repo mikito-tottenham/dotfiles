@@ -94,6 +94,7 @@ if ! GHQ_ROOT=$(ghq root 2>/dev/null) || [ -z "$GHQ_ROOT" ]; then
     exit 1
 fi
 SCAN_ROOTS=("$GHQ_ROOT" "$HOME/Claude")
+log "ROOT ghq root は $GHQ_ROOT です"
 
 # --- ローカル checkout の走査と同期 -----------------------------------------
 repo_dirs=""
@@ -123,10 +124,7 @@ while IFS= read -r repo; do
         *) log "SKIP [$idx/$total_planned] $repo GitHub 以外 ($url)"; continue ;;
     esac
     slug=$(printf '%s' "$url" | sed -E 's#^(ssh://)?git@github\.com[:/]##; s#^https://github\.com/##; s#\.git$##; s#/$##')
-    if grep -qxF "$slug" "$tmp_slugs"; then
-        log "SKIP [$idx/$total_planned] $slug 重複 checkout ($repo)"
-        continue
-    fi
+    # 同じ slug の checkout が複数あっても全部追従させる (1 つ目だけにすると、普段使う側が漏れうる)
     printf '%s\n' "$slug" >>"$tmp_slugs"
     log "REPO [$idx/$total_planned] $slug ($repo)"
     count_total=$((count_total + 1))

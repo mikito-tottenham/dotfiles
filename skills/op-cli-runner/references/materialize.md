@@ -13,7 +13,7 @@ The dotfiles repository owns the generic tool and policy. 1Password owns the sen
 - Optional deployed wrapper after `chezmoi apply`: `~/.local/bin/opmaterialize`
 - Generated local files remain ignored by `.chezmoiignore`
 
-The `~/.local/bin/opmaterialize` wrapper looks for the script in this order and runs the first one it finds: `~/.codex/skills/op-cli-runner/scripts/opmaterialize`, `~/.claude/skills/op-cli-runner/scripts/opmaterialize`, then `skills/op-cli-runner/scripts/opmaterialize` under `chezmoi source-path`. It does not fall back to the path of the skill that was merged into `op-cli-runner` (ADR-0076); when nothing is found it exits `127` and prints how to deploy `op-cli-runner`.
+The `~/.local/bin/opmaterialize` wrapper looks for the script in this order and runs the first one it finds: `~/.agents/skills/op-cli-runner/scripts/opmaterialize`, `~/.claude/skills/op-cli-runner/scripts/opmaterialize`, then `skills/op-cli-runner/scripts/opmaterialize` under `chezmoi source-path`. It does not fall back to the path of the skill that was merged into `op-cli-runner` (ADR-0076); when nothing is found it exits `127` and prints how to deploy `op-cli-runner`.
 
 Do not print secret file contents. Do not add materialized files, manifest rows, VPN configs, API keys, tokens, private keys, or real `op://...` references to git.
 

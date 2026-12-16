@@ -44,7 +44,7 @@ set -euo pipefail
 # Setup script 側で BOOTSTRAP_REPO_DIR (または CLAUDE_PROJECT_DIR) を dotfiles に固定する。
 REPO_DIR="${BOOTSTRAP_REPO_DIR:-${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/.." && pwd)}}"
 CLAUDE_SKILLS_DIR="$HOME/.claude/skills"
-CODEX_SKILLS_DIR="$HOME/.codex/skills"
+CODEX_SKILLS_DIR="$HOME/.agents/skills"
 STATUS_FILE="${BOOTSTRAP_WEB_STATUS:-$HOME/.cache/bootstrap-web/status.json}"
 
 # SessionStart hook は profile を source しない非ログイン実行で、最小 PATH しか持たない。

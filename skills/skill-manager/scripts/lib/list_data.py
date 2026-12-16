@@ -51,6 +51,7 @@ FULL_MODE = ARGS.full.lower() == "true"
 GIT_ROOT = Path(ARGS.git_root).resolve() if ARGS.git_root else None
 CLAUDE_HOME = Path(os.environ.get("SKILL_MANAGER_CLAUDE_HOME", "~/.claude")).expanduser()
 CODEX_HOME = Path(os.environ.get("SKILL_MANAGER_CODEX_HOME", "~/.codex")).expanduser()
+AGENTS_HOME = Path(os.environ.get("SKILL_MANAGER_AGENTS_HOME", "~/.agents")).expanduser()
 RESULT = build_result(GIT_ROOT)
 
 
@@ -76,6 +77,7 @@ def codex_status(name: str, scope: str) -> str:
         scope=scope,
         git_root=GIT_ROOT,
         codex_home=CODEX_HOME,
+        agents_home=AGENTS_HOME,
         global_links=GLOBAL_LINKS,
         project_links=PROJECT_LINKS,
         system_skills=SYSTEM_SKILLS,

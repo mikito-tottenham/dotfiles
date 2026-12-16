@@ -315,6 +315,7 @@ def compute_codex_status(
     scope: str,
     git_root: Path | None,
     codex_home: Path,
+    agents_home: Path,
     global_links: dict[str, dict[str, Any]],
     project_links: dict[str, dict[str, Any]],
     system_skills: set[str],
@@ -323,7 +324,10 @@ def compute_codex_status(
         return "system-preferred"
 
     if scope == "global":
-        install_path = codex_home / "skills" / name
+        # Codex reads both roots; `gh skill install --agent codex` writes ~/.agents/skills.
+        install_path = agents_home / "skills" / name
+        if not install_path.exists() and not install_path.is_symlink():
+            install_path = codex_home / "skills" / name
         manifest_links = global_links
     else:
         if not git_root:
