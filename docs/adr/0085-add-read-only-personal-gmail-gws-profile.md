@@ -5,8 +5,8 @@ worked_at: 2026-10-05 JST
 agent_model: "Claude Opus 5.5 (claude-opus-5-5)"
 status: accepted
 related_adr: ["0048", "0055", "0060", "0063"]
-updated_at: 2026-12-15
-updated_by_agent_model: "Claude Opus 5.5 (claude-opus-5-5)"
+updated_at: 2026-12-22
+updated_by_agent_model: "Claude Opus 5.6 (claude-opus-5-6)"
 ---
 
 # ADR 0085: 個人 Gmail を読み取り専用の gws-account プロファイル `bail` として追加する
@@ -27,6 +27,8 @@ amicitia の経費 skill（expense-receipt-ingest）は、個人 Gmail 側の処
 ## Decision
 
 > 2026-12-15 の追記で、3 の有効化する API、4 のスコープ、6 の用途の限定を置き換えた。下の「初期設定の手順」と「確認手順」も、スコープと API に関する部分は追記のほうを正とする。
+>
+> 2026-12-22 の追記で、3 の公開ステータス（テスト → 本番）と、5 の `credentials.json` を登録しない決まりを置き換えた。手順 5・10 と「7 日後以降」の記述も、追記のほうを正とする。
 
 1. プロファイル名を `bail`、config dir を `~/.config/gws/accounts/bail/` とする。`gws-account` ラッパーは変更しない。プロファイル名を引数で受ける既存の仕組みで足りる。
 2. GCP プロジェクトは、個人 Gmail アカウント自身が所有する新規プロジェクト（組織なし）にする。既存プロジェクトには足さない。
@@ -141,3 +143,13 @@ gws-account bail gmail users messages list --params '{"userId":"me","q":"from:em
 - 個人カレンダーは `bail` で直接操作できるようになった。`amicitia` 経由の経路（owner 権限）も残る。
 - 確認結果（2026-12-15）: `auth status` は `token_valid: true`。Gmail の `users.getProfile`、Drive の `files.list`、Calendar の `calendarList.list` がいずれも成功した。
 - 初期設定の途中で、`opmaterialize add` の不具合が見つかった。op 2.42.0 では `op item edit` に JSON を `<` のリダイレクトで渡しても反映されず、項目に中身が入らないまま manifest も更新されなかった。`--template` で渡すように直し、手順 9 の `opmaterialize diff` で `bail/client_secret.json` が `unchanged` になることを確認した。
+
+## 追記（2026-12-22）: 公開ステータスを「本番」にし、`credentials.json` を 1Password に登録する
+
+- ユーザーの決定（2026-12-22）: `bail` をほかのアカウントと同じ設定にし、すべての Mac から使えるようにする。7 日ごとの失効で、急ぎのメールを読めないことが起きたのがきっかけである。
+- 公開ステータスを「テスト」から「本番」に変えた。Google の確認は申請していないので、同意のときに未確認アプリの警告が出る。公開するには、ブランディングの画面でホームページ、プライバシーポリシー、承認済みドメインを登録する必要があった。未登録の間は「アプリを公開」を押せない。
+- テストのときに発行した refresh token は 7 日で失効するので、変更後に 1 回ログインし直した。
+- `auth export --unmasked` で `credentials.json` を作り、`opmaterialize add` で登録した。別のマシンは `opmaterialize restore` で配置し、ログインはしない。cloud セッションの復元対象にもなる。
+- 置き換えるのは、Decision 3 の公開ステータス、Decision 5 の `credentials.json` を登録しない決まり、2026-12-15 追記の「変えない」に挙げたテスト公開と Decision 5 の 3 点である。Decision 1・2・7 は変えない。
+- 受け入れるリスク: 個人のメールと Drive を読み書きできる refresh token が、長く有効なまま 1Password と各マシン、cloud セッションに置かれる。漏れた疑いがあるときは、Google アカウントの「サードパーティ製のアプリとサービス」でアクセスを取り消す。
+- 確認結果（2026-12-22）: 再ログイン後、Gmail の `users.getProfile` が成功した。`opmaterialize diff` で `bail` の 2 ファイルが `unchanged` になった。2 台目の Mac と cloud セッションでの復元は未確認である。

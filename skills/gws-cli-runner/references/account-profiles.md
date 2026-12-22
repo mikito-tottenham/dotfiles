@@ -25,10 +25,10 @@ source: 旧 agents-common.md「Google Workspace (gws) アカウント運用」�
 
 - ほかのプロファイルと同じく、書き込み（送信・ラベル変更・削除・Drive の作成や共有など）はユーザーが指示した操作だけにする。証憑を Drive へ取り込む流れは、引き続き作業リポジトリの skill（amicitia の経費 skill）が持つ
 - ログインは `gws-account bail auth login` で行い、スコープの選択画面では既定の 9 個をすべて選んだまま確定する。有効な API は Gmail・Drive・Calendar・Docs・Sheets・Slides で、Tasks と Pub/Sub は使うときに GCP プロジェクト `gws-bail-claude` で有効にする
-- OAuth クライアントは External・公開ステータス「テスト」のため、refresh token は最後のログインから 7 日で失効する。`auth status` の `token_valid` が `false` なら、`gws-account bail auth login` をフォアグラウンドで実行し、ブラウザで個人 Gmail を選ぶようユーザーに依頼する。他のプロファイルで代わりに読まない
+- OAuth クライアントは External・公開ステータス「本番」（Google の確認は未申請。2026-12-22 に「テスト」から変更）で、7 日ごとの失効は無い。6 か月使わない、パスワードを変える、アクセスを取り消す、のいずれかで失効する。`invalid_grant` になったら、`gws-account bail auth login` を実行するマシンの名前を添えて、ブラウザで個人 Gmail を選ぶようユーザーに依頼する。他のプロファイルで代わりに読まない
 - `auth status` に `user` が出ない場合、アカウントは `gws-account bail gmail users getProfile --params '{"userId":"me"}'` の `emailAddress` で確認する
-- `credentials.json` は export せず、1Password にも登録しない（7 日で失効するため）。1Password にあるのは `client_secret.json` だけなので、cloud セッションでは `bail` を使えない
-- 初期設定と OAuth クライアントの作り直しは ADR-0085 の手順に従う。有効にする API とスコープは、同 ADR の 2026-12-15 追記を正とする
+- `client_secret.json` と `credentials.json` は、ほかのプロファイルと同じく 1Password（`Secrets Manifest`）に登録してある。別のマシンでは再ログインせず `opmaterialize restore` で配置する。再ログインしたときは `auth export --unmasked` で `credentials.json` を作り直し、`opmaterialize add` で更新する（手順は dotfiles の `docs/web-session-runner-setup.md`）
+- 初期設定と OAuth クライアントの作り直しは ADR-0085 の手順に従う。有効にする API とスコープは同 ADR の 2026-12-15 追記、公開ステータスと `credentials.json` の扱いは 2026-12-22 追記を正とする
 
 ## 再認証
 
