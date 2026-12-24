@@ -19,7 +19,7 @@
 #
 # v3: provider: parent と codex self_elision を追加し、resolver を親相対化。
 # v4 (2026-09-15): Codex 列を `~/.codex/models_cache.json` に実在する ID だけで構成。
-#   S/A = gpt-6-astra (config.toml 既定。effort は low/medium/high/xhigh/max/ultra)、
+#   S/A = gpt-6-astra (effort は low/medium/high/xhigh/max/ultra)、
 #   B = gpt-5.6-sol、C = gpt-5.6-luna。gpt-5.5 は registry から外した。
 # v5 (2026-10-25): 既定の実行者を親に反転した (ADR-0077)。委譲は親 AI の正規指示
 #   ファイル (AGENTS-common) の委譲条件に当たる作業に限り、解決 model が親と同じ
@@ -76,7 +76,7 @@ harness_notes:
     model / model_reasoning_effort を pin しないこと (pin すると spawn override が
     無効化され tier が無言で無視される)。
     運用契約: Codex 親では spawn 時に model / effort を必ず明示すること。省略は
-    親既定 (現状 medium) への暗黙 fallback であり、tier 未適用として扱う。
+    親既定 (machine-local の ~/.codex/config.toml の値) への暗黙 fallback であり、tier 未適用として扱う。
     full-history fork と model / effort override の併用不可は、実行環境の
     spawn_agent callable schema の観測 (2026-07-28、ハーネス版依存) であり
     manual 由来ではない。

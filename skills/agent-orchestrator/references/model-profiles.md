@@ -1,6 +1,6 @@
 ---
 title: "Model Profiles — worker tier ladder の判断補助"
-updated_at: 2026-10-25
+updated_at: 2026-12-24
 ---
 
 # Model Profiles
@@ -31,7 +31,8 @@ cli_runner になる。
 
 ### gpt-6-astra(Codex 列 S/A、effort がダイヤル)
 
-- Codex の現行最上位モデルで、`~/.codex/config.toml` の親既定(effort `ultra`)と同一。
+- Codex 列の最上位 tier に使うモデル。親の既定モデルと effort はマシンごとに違うので、
+  親と同じモデルかどうかは実行時に `~/.codex/config.toml` で確認する。
   effort は low / medium / high / xhigh / max / ultra(`~/.codex/models_cache.json`、2026-09-15)。
   runner の `--effort` は registry の値をそのまま透過する。
 - 得意: 設計判断を含む実装、複数ファイルにまたがる変更、本格的な調査・執筆、

@@ -88,6 +88,8 @@ resolver の解決結果に従って runner skill または同 provider の suba
 - Phase / Step を持つ作業は AGENTS.md の artifact gate に従い
   `.context/<task-or-date>/<nn>-<phase-name>.(md|json)` を作ってから遷移する。
 - 並列ワークパッケージは `.context/<task>/wp<n>-<name>/` に分ける。
+- 外部 CLI へ並列委譲するときは、先に 1 本だけ起動して認証と利用枠を確かめてから
+  残りを起動する(2026-12-24 に Codex へ 8 本を同時に委譲し、全件が利用枠超過で失敗した)。
 - 各 runner run は runner 契約どおり `.context/<task>/`(または wp ディレクトリ)配下に
   ログ一式を残す。証拠 artifact は手編集しない。
 
