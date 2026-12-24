@@ -5,6 +5,7 @@
 # - clean（tracked 変更なし）かつ fast-forward 可能な場合のみ自動 pull（--ff-only）
 # - ahead / diverged / dirty / upstream なしは自動操作せず ATTENTION として報告
 # - ローカルに存在しない GITHUB_USER 名義のリポジトリ（archived 除く）は ghq get で clone
+#   （SKIP_CLONE_FILE に名前があるリポジトリは clone しない。ローカルから意図して消したもの用）
 # - ATTENTION / clone / エラー発生時のみ macOS 通知を出す
 # - GitHub へ到達できない場合は OFFLINE として静かに終了（エラー扱いしない）
 #
@@ -23,6 +24,9 @@ LOCK_STALE_MINUTES=120
 DEBOUNCE_SECONDS=300
 REACHABILITY_HOST="github.com"
 REACHABILITY_PORT=443
+# ローカルに置かないと決めた GITHUB_USER 名義のリポジトリ名（1 行 1 つ、# 以降はコメント）。
+# マシンごとの設定なので dotfiles では管理しない。ファイルが無ければ従来どおり全部 clone する
+SKIP_CLONE_FILE="$HOME/.config/repo-sync/skip-clone"
 
 mkdir -p "$STATE_DIR"
 
@@ -193,6 +197,10 @@ remote_names=$(gh repo list "$GITHUB_USER" --limit 200 --json name,isArchived \
 while IFS= read -r name; do
     [ -n "$name" ] || continue
     if grep -qxF "$GITHUB_USER/$name" "$tmp_slugs"; then
+        continue
+    fi
+    if [ -f "$SKIP_CLONE_FILE" ] && sed -e 's/#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$SKIP_CLONE_FILE" | grep -qxF "$name"; then
+        log "SKIP-CLONE $GITHUB_USER/$name は $SKIP_CLONE_FILE にあるため clone しません"
         continue
     fi
     log "CLONE $GITHUB_USER/$name をローカルで検出できないため ghq get します"

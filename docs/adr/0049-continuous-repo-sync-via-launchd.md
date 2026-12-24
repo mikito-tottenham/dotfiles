@@ -2,8 +2,8 @@
 title: "Continuously Sync Push-Permitted Repositories via launchd repo-sync"
 date: 2026-07-25
 agent_model: "Claude Code (Claude Fable 5)"
-updated_at: 2026-08-14
-updated_by: "Codex (GPT-5)"
+updated_at: 2026-12-24
+updated_by: "Claude Code (Claude Fable 5.2)"
 status: accepted
 ---
 
@@ -50,6 +50,7 @@ GitHub リポジトリの checkout が分散しており、リモートとの追
     ログ + macOS 通知
   - ローカルに存在しない `mikito-tottenham` 名義のリポジトリ（archived 除く）は
     `ghq get` で `ghq root` に clone する（既存の `~/Claude` 配下の配置は移動しない）
+    - `~/.config/repo-sync/skip-clone` に名前を書いたリポジトリは clone しない（2026-12-24 追記を参照）
 - 走査 root は実行時の `ghq root` と `~/Claude` とする。
   `node_modules` と `.claude/worktrees` は探索から除外し、同じ origin slug が
   複数 path で見つかった場合は最初の checkout だけを同期して残りを明示的に SKIP する
@@ -81,3 +82,20 @@ GitHub リポジトリの checkout が分散しており、リモートとの追
 - 停止する場合: `launchctl bootout gui/$UID/com.mikito.repo-sync`
 - 再登録する場合: `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.mikito.repo-sync.plist`
 - 「当面」の運用が終わったら plist とスクリプトを chezmoi から削除して bootout する
+
+## 追記（2026-12-24）: clone しないリポジトリを指定できるようにする
+
+作業: 2026-12-24 JST、Claude Code (Claude Fable 5.2)
+
+使わなくなった自分名義のリポジトリをローカルから消しても、archived でない限り次回の実行で
+clone し直されていた。ローカルに置かないと決めたリポジトリを残さないために、
+`~/.config/repo-sync/skip-clone` に名前を書いたリポジトリは clone しないようにした。
+
+- 書式は 1 行に 1 つのリポジトリ名（owner は書かない）。`#` 以降はコメント、空行は無視する
+- ファイルが無ければ従来どおり全部 clone する
+- 除外した名前は実行のたびに `SKIP-CLONE` としてログに出す
+- このファイルはマシンごとの設定で、dotfiles では管理しない。公開リポジトリである dotfiles に
+  非公開リポジトリの名前を載せないためでもある
+- 除外するのは新規 clone だけである。ローカルに checkout が残っていれば、名前がファイルにあっても
+  従来どおり同期する
+- もう一度ローカルに置くときは、ファイルから名前を消すか、`ghq get` で clone する
