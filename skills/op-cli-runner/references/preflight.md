@@ -57,13 +57,14 @@
 | `slack-account` exit 1（token 未設定、`op://` のまま） | `slack.env` が未生成か古い、または `dotfiles.env` にキーが無い | ユーザーに通常のターミナルで `slack-account --refresh` を依頼する。Agent からは実行しない。キー欠落なら止める | 1Password 項目と `dotfiles.env` のキー追加 |
 | `slack-account` exit 2 で `invalid_auth` / `token_revoked` / `not_authed` | Slack App の token 失効・取り消し、または 1Password 側の更新後に `slack.env` が古いまま | 止める。別ワークスペースや MCP で代替しない | Slack App の token 再発行と 1Password 項目の更新、続けて `slack-account --refresh` |
 | Slack MCP コネクタが未認証、または目的と違うワークスペース | コネクタは 1 ワークスペース固定 | slack-account のプロファイルがあればそちらを使う。無ければ止める | claude.ai のコネクタ設定での再接続 |
-| Chatwork MCP が起動しない・ツールが出ない | MCP は `oprun` 経由で起動するため、起動時に 1Password の承認が要る | `/mcp` の状態を伝える | 1Password の承認後に `/mcp` から再接続 |
+| Chatwork MCP が起動しない・ツールが出ない（ローカル） | 登録済みの token で起動し、1Password は呼ばない（ADR-0082）。未登録か、ローテート後の token が配られていない | `/mcp` の状態を伝える。配布スクリプトは Agent から実行しない | 通常のターミナルで token を配り直して再接続する。Claude は taskell-management の `bin/sync-mcp-secrets.py`、Codex は `codex-chatwork-sync` |
+| Chatwork MCP が起動しない・ツールが出ない（クラウド） | `bootstrap-web` が `oprun` 経由で登録する。1Password の認証か `dotfiles.env` の復元が済んでいない | `/mcp` の状態を伝える | 認証と復元を済ませてから `/mcp` で再接続 |
 | MoneyForward MCP が `access token is required` / `invalid or expired access token` | MCP の OAuth token 失効 | authorize 系ツールで認可 URL を発行してユーザーに渡し、ユーザーがログインした後に exchange 系ツールで完了させる。ログイン操作は代行しない | 認可 URL を開き、MoneyForward にログインして承認する |
 | MCP が認証エラーを出さずに空の結果を返す | 接続アカウントが目的の組織と違う | 上の「MCP コネクタの確認」で接続先を確かめ、違えば CLI 経路（`gws-account`、`slack-account`）へ切り替える | なし（経路の対応は `AGENTS.md`） |
 
 ## 禁止
 
-- 1Password 以外のストア（`gh auth login` の keyring、手作りの token file、`.env` への実値、MCP 設定への平文 token）へ実値を置く回避策を提案・実行しない。
+- 1Password 以外のストア（`gh auth login` の keyring、手作りの token file、`.env` への実値、MCP 設定への平文 token）へ実値を置く回避策を提案・実行しない。例外は、1Password を正本として配布スクリプト（`bin/sync-mcp-secrets.py`、`codex-chatwork-sync`）がユーザーの操作で書く Chatwork の token だけ（ADR-0082）。
 - 失敗したアカウントの代わりに別アカウント・別ワークスペースの成功結果を使わない。
 - `ghrun --refresh`、`gws-account <p> auth login`、MCP の再ログインなどの対話認証を Agent が background で走らせない。
 - preflight の結果や依頼文に token、`op://` reference、メールアドレスを書かない。

@@ -1,6 +1,6 @@
 ---
 title: "Chezmoi Semantics For This Repo"
-updated_at: 2026-04-18
+updated_at: 2026-12-24
 ---
 
 # Chezmoi Semantics For This Repo
@@ -11,7 +11,7 @@ Use it to correct assumptions before editing or explaining behavior.
 ## Core Model
 
 - chezmoi computes target state from source state and applies it into the destination directory.
-- The source directory is usually `~/.local/share/chezmoi`.
+- The source directory for this repository is its ghq checkout, set by `sourceDir` in `~/.config/chezmoi/chezmoi.toml` (ADR-0056). Confirm it with `chezmoi source-path`; do not assume the chezmoi default `~/.local/share/chezmoi`.
 - The destination directory is usually `~`.
 - Files such as `dot_*` in this repository are source-state representations, not literal target filenames.
 
@@ -26,7 +26,7 @@ Use it to correct assumptions before editing or explaining behavior.
 
 - `private_` does not mean "rename by stripping `private_`".
 - It means the target file or directory is created without group/world permissions.
-- Example: `dot_codex/private_config.toml.tmpl` becomes `~/.codex/config.toml`, and the important semantic point is that the target is private and rendered from a template.
+- Example: `dot_codex/create_private_config.toml.tmpl` becomes `~/.codex/config.toml`: private, rendered from a template, and, because of `create_`, written only when the target does not exist. Editing this source never changes an existing `~/.codex/config.toml`.
 
 ### 3. Hidden Source Directories Are Usually Ignored
 

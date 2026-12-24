@@ -355,8 +355,6 @@ dotfiles リポジトリのセッションは SessionStart hook が自動でフ�
    opmaterialize add ~/.config/gws/accounts/<profile>/client_secret.json
    opmaterialize add ~/.config/gws/accounts/<profile>/credentials.json
    ```
-   > 注: 現在の `Dotfiles Secrets` は field 方式で運用しており、`opmaterialize add`（Document 方式）は拒否される。その場合は 1Password 上で手動登録する（`content` フィールドを持つ Secure Note を作成し、マニフェストに `field` 行を追加）。詳細は ADR 0046 と op-cli-runner skill の `references/materialize.md` を参照。
-   >
    > `auth login` が同 dir に作る `credentials.enc` はマシン固有の暗号化 state（他マシンへ持ち出さない）、
    > `token_cache.json` / `cache/` は実行時 state で、いずれも 1Password 登録対象外。
 8. 選択して使う:

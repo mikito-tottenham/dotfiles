@@ -65,11 +65,12 @@ Step artifact:
 
 | 設定カテゴリ | Claude | Codex | Qwen | Gemini |
 |---|---|---|---|---|
-| 指示ファイル | `dot_claude/CLAUDE.md` | `dot_codex/AGENTS.md` | `dot_qwen/QWEN.md` | `dot_gemini/GEMINI.md` |
-| クライアント設定 | `dot_claude/settings.json` | `dot_codex/private_config.toml.tmpl` | `dot_qwen/settings.json` | `dot_gemini/settings.json.tmpl` |
+| 指示ファイル | `dot_claude/CLAUDE.md` | `dot_codex/AGENTS.md.tmpl` | `dot_qwen/QWEN.md` | `dot_gemini/GEMINI.md` |
+| クライアント設定 | `dot_claude/settings.json` | `dot_codex/create_private_config.toml.tmpl` | `dot_qwen/settings.json` | `dot_gemini/settings.json.tmpl` |
 
 判断ルール:
 - 共通運用ルール、保存方針、Plan ルールのように AI 間でそろえるべき内容は、対応ファイルを確認して必要なら反映する。
+- `dot_codex/create_private_config.toml.tmpl` の `create_` は、target が無いときだけ作る指定。既存の `~/.codex/config.toml` には変更が届かない。
 - UI 固有設定、provider 固有設定、product 固有キーのように他 AI に等価概念がないものは、無理に横展開しない。
 - `json` と `toml` のようにフォーマットが違う場合は、構文を合わせて再構成する。直接コピーしない。
 - 対応先があるか曖昧な場合は、既存ファイル内容と product の実在キーを確認してから判断する。
@@ -85,10 +86,11 @@ Step artifact:
 
 ### 3. 共通ルールの同期
 
-`dot_claude/CLAUDE.md`、`dot_codex/AGENTS.md`、`dot_qwen/QWEN.md`、`dot_gemini/GEMINI.md` は共通ルールセクションを共有している。
-いずれかの共通ルール部分を変更した場合、残りのファイルにも同じ変更を反映すること。
+共通ルールの正本は `.chezmoitemplates/agents-common.md`。Codex は `dot_codex/AGENTS.md.tmpl` と `dot_codex/AGENTS-common.md.tmpl` が template として取り込み、Claude は `dot_claude/CLAUDE.md` が配備後の `~/.codex/AGENTS-common.md` を import する。
+共通ルールは正本だけを編集し、`dot_claude/CLAUDE.md` や `dot_codex/AGENTS.md.tmpl` に写しを書かないこと。
+`dot_qwen/QWEN.md` と `dot_gemini/GEMINI.md` は手作業の写しなので、正本を変えたら反映が必要かを確認すること。
 
-共通ルールセクションの識別: `# 共通ルール` 見出し配下の箇条書き。
+写しの共通ルールセクションの識別: `# 共通ルール` 見出し配下の箇条書き。
 
 Claude Code 固有ルール（`# Claude Code 固有ルール` 以降）は `dot_claude/CLAUDE.md` のみに存在し、
 同期対象外。
@@ -103,7 +105,7 @@ Step artifact:
 
 ### 4. グローバル配備文書のレビュー
 
-`dot_claude/CLAUDE.md`、`dot_codex/AGENTS.md`、`dot_qwen/QWEN.md`、`dot_gemini/GEMINI.md`、
+`.chezmoitemplates/agents-common.md`、`dot_claude/CLAUDE.md`、`dot_codex/AGENTS.md.tmpl`、`dot_qwen/QWEN.md`、`dot_gemini/GEMINI.md`、
 および `.chezmoiignore` の解釈を説明する文書を更新した場合は、最終利用者向け文面として不自然な説明が混入していないかレビューする。
 
 固定レビュー観点:
@@ -160,4 +162,4 @@ Step artifact:
 - chezmoi の仕様に自信がない場合は、推測で編集せず公式ドキュメントを確認してから変更すること
 - `python` のような互換コマンドが必要な場合は、まず `symlink_` source で足りるかを確認し、macOS shim の都合で不適切な場合だけ wrapper script を検討すること
 - `.claude/skills/` 配下を更新した場合は、`skill-creator` の手順に従い repo ローカルの `scripts/skill-quick-validate <skill-dir>` で基本妥当性を確認すること
-- `dot_claude/CLAUDE.md` や `dot_codex/AGENTS.md` のような `dot_*` 配下の変更は `dotfile-update` の責務とし、hook 変更だけを先行適用しないこと
+- `dot_claude/CLAUDE.md` や `dot_codex/AGENTS.md.tmpl` のような `dot_*` 配下の変更は `dotfile-update` の責務とし、hook 変更だけを先行適用しないこと

@@ -171,7 +171,7 @@ Conductor などのツールが git worktree を立ち上げて dotfiles を編�
 | `.local/bin/d1run` | materialize 済みの Taskell の Cloudflare D1 読み取りトークンでコマンドを実行するラッパー（`--refresh` で Taskell の 1Password から再生成。ADR 0083） |
 | `.local/bin/opmaterialize` | `op-cli-runner` skill 同梱の `scripts/opmaterialize` を呼び出すラッパー |
 | `.local/bin/slack-fetch-message` | Slack の message permalink を Web API で読み Markdown / JSON 出力する read-only CLI |
-| `.local/bin/slack-account` | Slack Web API をプロファイル（ワークスペース）単位で分離して呼ぶ CLI。token は `SLACK_<PROFILE>_TOKEN` を `oprun` で解決（ADR 0061） |
+| `.local/bin/slack-account` | Slack Web API をプロファイル（ワークスペース）単位で分離して呼ぶ CLI。token は環境変数 `SLACK_<PROFILE>_TOKEN`、無ければ `~/.config/op/injected/slack.env`（`--refresh` で 1Password から生成）から読む（ADR 0061 / 0082） |
 | `.local/bin/claude-github-daily-sync` | `~/Claude/repos` の symlink 先を、clean で upstream の祖先のときだけ ff-only で日次同期し、`--verify` で結果を突合する（Codex automation から実行。ADR 0069） |
 | `.claude/CLAUDE.md` | Claude Code グローバル設定 |
 | `.claude/settings.json` | Claude Code 設定 |
@@ -203,8 +203,8 @@ Conductor などのツールが git worktree を立ち上げて dotfiles を編�
 |-----------|----------------|
 | `.claude/CLAUDE.md` | `dot_claude/CLAUDE.md` |
 | `.claude/settings.json` | `dot_claude/settings.json` |
-| `.codex/AGENTS.md` | `dot_codex/AGENTS.md` |
-| `.codex/config.toml` | `dot_codex/private_config.toml.tmpl` |
+| `.codex/AGENTS.md` | `dot_codex/AGENTS.md.tmpl`（共通ルールは `.chezmoitemplates/agents-common.md`） |
+| `.codex/config.toml` | `dot_codex/create_private_config.toml.tmpl`（`create_` は target が無いときだけ作り、既存の設定は上書きしない） |
 | `.codex/hooks.json` | `dot_codex/hooks.json.tmpl` |
 | `.codex/hooks/*.py` | `dot_codex/hooks/executable_*.py` |
 | `.config/op/dotfiles.env.example` | `dot_config/private_op/dotfiles.env.example` |
@@ -287,8 +287,8 @@ opmaterialize restore --force
 
 ローカルにある secret-backed file を 1Password の指定 Vault に保存し、`Secrets Manifest` に登録する場合は `add` を使います。
 `--out-path` を省略すると現在の絶対パスを `$HOME/...` 形式に正規化して登録します。
-`--item` を省略すると `dotfiles:<out-path>` が 1Password Document の item 名になります。
-なお `add` は Document 方式のため、`Dotfiles Secrets` のような field 方式の manifest（Secure Note）に対しては実行を拒否します。その場合は 1Password 上で手動登録します（`content` フィールドを持つ Secure Note ＋ manifest への `field` 行）。詳細は ADR 0046 と op-cli-runner skill の `references/materialize.md` を参照。
+`--item` を省略すると `dotfiles:<out-path>` が 1Password の item 名になります。
+`add` は manifest の方式に合わせて登録します。`Dotfiles Secrets` のような field 方式の manifest（Secure Note）では、Secure Note の `content` フィールドと manifest の `field` 行を登録します（`jq` が必要）。詳細は ADR 0048 と op-cli-runner skill の `references/materialize.md` を参照。
 
 ```bash
 opmaterialize add "$HOME/.config/wireguard/example.conf"

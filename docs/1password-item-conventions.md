@@ -1,7 +1,7 @@
 ---
 title: 1Password の項目の型（CLI・AI から使う秘密）
 created_at: 2026-09-28
-updated_at: 2026-09-28
+updated_at: 2026-12-24
 author: Claude Opus 5.5 (claude-opus-5-5)
 related_adr: 0036
 ---
@@ -25,7 +25,7 @@ AI が保存方法を案内するときも、この型をそのまま使う。
 |---|---|---|
 | API トークン・API キー | API 認証情報（API Credential） | 組み込みの `credential` |
 | SSH 鍵 | SSH 鍵（SSH Key） | 1Password のアプリの中で生成する。秘密鍵は 1Password の外に出さない |
-| ファイル（VPN 設定など） | ドキュメント | `opmaterialize add <file>` で登録する（手で作らない） |
+| ファイル（VPN 設定など） | `opmaterialize` が決める（`Dotfiles Secrets` ではセキュアノート） | `opmaterialize add <file>` で登録する（手で作らない） |
 
 ## 3. 名前の付け方
 
