@@ -38,6 +38,7 @@ for i, path in enumerate(claude_files):
     }
     # pending tool_use id -> name for result size attribution
     pending = {}
+    seen_ids = set()
     with open(path) as fh:
         for line in fh:
             try:
@@ -75,18 +76,23 @@ for i, path in enumerate(claude_files):
                             s["human_prompts"].append(" ".join(texts)[:200])
             elif t == "assistant":
                 if d.get("isSidechain"): s["sidechain_msgs"] += 1
-                s["assistant_msgs"] += 1
                 msg = d.get("message", {})
                 model = msg.get("model", "?")
-                s["models"][model] += 1
-                u = msg.get("usage") or {}
+                # 1 応答は複数行に分かれ、各行が同じ usage を持つ。message.id ごとに 1 回だけ数える
+                mid = msg.get("id")
+                first = mid is None or mid not in seen_ids
+                if mid is not None: seen_ids.add(mid)
+                if first:
+                    s["assistant_msgs"] += 1
+                    s["models"][model] += 1
+                u = (msg.get("usage") or {}) if first else {}
                 ot = u.get("output_tokens", 0); cc = u.get("cache_creation_input_tokens", 0)
                 cr = u.get("cache_read_input_tokens", 0); it = u.get("input_tokens", 0)
                 s["output_tokens"] += ot; s["cache_creation"] += cc
                 s["cache_read"] += cr; s["input_tokens"] += it
                 s["max_cache_read"] = max(s["max_cache_read"], cr + cc)
                 mu = model_usage[model]
-                mu["output"] += ot; mu["cache_creation"] += cc; mu["cache_read"] += cr; mu["input"] += it; mu["calls"] += 1
+                mu["output"] += ot; mu["cache_creation"] += cc; mu["cache_read"] += cr; mu["input"] += it; mu["calls"] += first
                 for c in (msg.get("content") or []):
                     if isinstance(c, dict) and c.get("type") == "tool_use":
                         name = c.get("name","?")
