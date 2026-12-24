@@ -39,8 +39,7 @@ def latest_context(path: str) -> int | None:
             return sum(
                 usage.get(key) or 0
                 for key in (
-                    "input_tokens",
-                    "cached_input_tokens",
+                    "input_tokens",  # Codex の input_tokens は cached_input_tokens を含むので足さない
                     "cache_read_input_tokens",
                     "cache_creation_input_tokens",
                 )

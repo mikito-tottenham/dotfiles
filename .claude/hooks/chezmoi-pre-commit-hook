@@ -3,6 +3,7 @@ set -eu
 
 # Claude Code の PreToolUse hook から呼ばれるスクリプト
 # chezmoi ソースと実機の差分がある場合にコミットをブロックする
+# exit 2 のときモデルへ渡るのは stderr なので、理由は stderr へ出す
 
 # Bash ツールの呼び出し情報は stdin JSON で渡される。git commit 以外は何もしない。
 payload="$(cat)"
@@ -19,12 +20,14 @@ if ! command -v chezmoi >/dev/null 2>&1; then
 fi
 
 if ! scripts/chezmoi-drift --check-ignore >/dev/null 2>&1; then
-  echo "chezmoi の source state と .chezmoiignore の不整合を検出しました。"
-  echo ""
-  echo "確認方法:"
-  echo "  scripts/chezmoi-drift --check-ignore"
-  echo ""
-  echo ".chezmoiignore を修正してからコミットしてください。"
+  {
+    echo "chezmoi の source state と .chezmoiignore の不整合を検出しました。"
+    echo ""
+    echo "確認方法:"
+    echo "  scripts/chezmoi-drift --check-ignore"
+    echo ""
+    echo ".chezmoiignore を修正してからコミットしてください。"
+  } >&2
   exit 2
 fi
 
@@ -38,13 +41,15 @@ fi
 # 差分ファイル一覧を抽出（最大20行）
 files="$(echo "$diff_output" | grep -E '^(---|\+\+\+) [ab]/' | sed 's|^... [ab]/|  |' | sort -u | head -20)"
 
-echo "chezmoi ドリフトを検出しました。コミット前に解消してください。"
-echo ""
-echo "差分のあるファイル:"
-echo "$files"
-echo ""
-echo "解消方法:"
-echo "  scripts/chezmoi-drift --apply   (外部の変更を取り込む)"
-echo "  scripts/chezmoi-drift --restore (chezmoi ソースの状態に戻す)"
+{
+  echo "chezmoi ドリフトを検出しました。コミット前に解消してください。"
+  echo ""
+  echo "差分のあるファイル:"
+  echo "$files"
+  echo ""
+  echo "解消方法:"
+  echo "  scripts/chezmoi-drift --apply   (外部の変更を取り込む)"
+  echo "  scripts/chezmoi-drift --restore (chezmoi ソースの状態に戻す)"
+} >&2
 
 exit 2

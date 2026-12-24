@@ -17,13 +17,16 @@ import re
 import shlex
 import sys
 
-SEPARATORS = {"&&", "||", ";", "|", "|&", "&", "\n", ";;"}
+# shlex は連続する記号を 1 トークンにまとめる（「&& + 改行」「);」など）。リダイレクトの記号を
+# 除いた残りに区切り文字があれば連結とみなす。
+PUNCTUATION = "();<>|&\n"
+REDIRECT = re.compile(r"&>>?|<<<|<<|<>|>>|[<>]&|>\||[<>]")
 WRAPPERS = {"ghrun", "oprun", "command", "env", "nohup", "time", "exec"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def tokenize(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -36,12 +39,14 @@ def tokenize(command: str) -> list[str]:
 def segments(tokens: list[str]) -> list[list[str]]:
     result: list[list[str]] = [[]]
     for tok in tokens:
-        if tok in SEPARATORS:
-            if result[-1]:
-                result.append([])
-            continue
-        if tok in ("(", ")"):
-            continue
+        if tok and all(ch in PUNCTUATION for ch in tok):
+            rest = REDIRECT.sub("", tok)
+            if any(ch in ";|&\n" for ch in rest):
+                if result[-1]:
+                    result.append([])
+                continue
+            if not rest.strip("()") and rest == tok:
+                continue
         result[-1].append(tok)
     return [seg for seg in result if seg]
 
