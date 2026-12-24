@@ -1,6 +1,6 @@
 ---
 title: "Skill Install Manifest"
-updated_at: 2026-12-16
+updated_at: 2026-12-24
 ---
 
 # Skill Install Manifest
@@ -11,7 +11,7 @@ updated_at: 2026-12-16
 
 > **install は必ず `chezmoi source-path` が返す root で実行すること。** 各行の `.` はその root（この環境では ghq 配下の dotfiles checkout）を指す。`~/.local/share/chezmoi` など別 clone や worktree から実行すると、配備コピーの `metadata.local-path` が編集中の正本と別の checkout を指す stale install になる（2026-09-15 に 43 件検出）。実行前に `cd "$(chezmoi source-path)"` し、配備後は `skill-manager` の `doctor`（`source_drift` カテゴリ）で `SOURCE_PATH_STALE` が無いことを確認する。
 
-> 既存の配備コピーを更新するときは、`gh skill install -f` が正本から消えたファイルを配備先に残す（2026-10-23 実測。`first_party_sync` が stale を報告）ため、`rm -rf <配備先>/<skill>` してから install すること。`scripts/deploy-skills` はこれを自動で行う。
+> 既存の配備コピーを更新するときは、`gh skill install -f` が正本から消えたファイルを配備先に残す（2026-10-23 実測。`first_party_sync` が stale を報告）ため、`rm -rf <配備先>/<skill>` してから install すること。手動の `rm -rf` では、install が失敗するとその skill が配備先から消える。`scripts/deploy-skills` は旧コピーを消さずに配備先の隣の一時ディレクトリ（`<配備先>.deploy-swap.XXXXXX/`）へどかしてから install し、成功したら消し、失敗したら戻す（ADR-0073 の 2026-12-24 追記）。
 
 将来 `gh` 側に manifest 機能が入ったら、そちらへ移行を検討する。
 

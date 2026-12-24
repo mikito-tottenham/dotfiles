@@ -5,6 +5,8 @@ worked_at: 2026-10-23 JST
 agent_model: "Claude Fable 5.1 (claude-fable-5-1)"
 status: proposed
 related_adr: ["0045", "0058", "0069", "0072"]
+updated_at: 2026-12-24
+updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 ---
 
 # ADR 0073: 配布 skill の配備・撤去・Codex 同期を `chezmoi apply` で完了させる
@@ -119,3 +121,47 @@ ephemeral 環境（`scripts/bootstrap-web`、ADR-0045・ADR-0058）に限って�
 - マージ後にローカルで `chezmoi apply`（または `--include=scripts`）を実行し、deploy-skills のサマリが failed 0、
   `skills/skill-manager/scripts/executable_doctor.sh` で `first_party_sync` / `retired_skills` / `source_drift` が pass
   であることを確認する（本 ADR 作成時点では dry-run のみ。実機配備は未実施）
+
+## 追記（2026-12-24）: install が失敗した skill の旧コピーを配備先に残す
+
+決定 3 の first-party と third-party にある「配備先の既存ディレクトリを `rm -rf` してから install する」を、この追記で置き換える。
+
+### 経緯
+
+- `scripts/deploy-skills` は、配備先の既存ディレクトリを `rm -rf` してから `gh skill install` を実行していた。install が失敗すると、その skill は直して再配備するまで配備先から消える。
+- 2026-12-24、`deliverable-closeout` の frontmatter が不正な YAML になった状態で配備し、Claude Code と Codex の配備先からこの skill が約 3 分間消えた（ADR-0089 の追記）。
+- third-party の pin 取得にも同じ `rm -rf` が 2 か所あった。こちらはネットワークや GitHub API の上限で失敗しうる。
+
+### 決定
+
+1. 既存の配備コピーは消さず、配備先の隣の一時ディレクトリ `<配備先>.deploy-swap.XXXXXX/`（`~/.claude/skills.deploy-swap.XXXXXX/` など。`mktemp -d` で作る）へ `mv` してから install する。install が成功したら一時ディレクトリごと消す。失敗したら、install が残した書きかけを消して旧コピーを配備先へ戻す。first-party と third-party の両方に適用する。
+2. 一時ディレクトリは skills/ の外に置く。中に置くと、どかしたコピーが skill として二重に読まれるおそれがある。
+3. 「正本から消えたファイルが配備先に残らない」性質は変えない。install の前に旧コピーをどかすので、`gh skill install -f` は従来どおり何も無い配備先へ書く。
+4. 失敗の扱いは変えない。失敗は WARN と件数、exit 1 で示し、失敗の行に「旧コピーを配備先に残した」を添える。旧コピーが残っても配備は不完全で、正本と配備先はずれたままである。原因を直して再実行する。
+5. 入れ替えの途中で止められた場合（Ctrl-C、`kill`）も、EXIT trap で旧コピーを戻す。`kill -9` や電源断では戻せない。一時ディレクトリが残っていれば、次の実行が WARN で知らせる。自動では消さず、戻しもしない。
+6. 旧コピーを戻せなかった場合（書きかけを消せないなど）は、一時ディレクトリを残し、失敗の行に戻し方（`<一時ディレクトリ>/<skill> -> <配備先>/<skill>`）を出す。
+7. `--dry-run` は `rm -rf` ではなく `mv` の予定を表示する。
+
+### 採らなかった案
+
+- install の前に `scripts/skill-quick-validate` を通す案。検出できるのは frontmatter の不正だけで、ネットワークや `gh` 側の失敗には効かない。Python への依存も増える。frontmatter の不正は commit 前の validator（ADR-0089 の追記で検査を足した）で止める。
+- `gh skill install --dir` で別の場所へ入れてから差し替える案。`--agent <agent> --scope user` での配備と同じ結果になるかを確かめる必要があり、配備機構そのものを変えることになるので見送った。
+
+### 検証
+
+- 一時 HOME と `DEPLOY_SKILLS_SOURCE` で、first-party 2 本・third-party 1 本の小さな source を配備する試験を bash 3.2 と 5.3 で実行し、65 項目すべてが通った。first-party は本物の `gh` を使った。third-party の取得は偽の `gh` で成功と失敗をまねた（下の「わかったこと」を参照）。
+  - 修正前の script: frontmatter を壊した skill を配備すると exit 1 になり、配備先のディレクトリが空になる（不具合の再現）。
+  - 修正後: 同じ操作で exit 1・failed 2 になり、配備先の旧コピーは `diff -r` で配備前と一致し、一時ディレクトリは残らない。
+  - 成功時: 配備先に置いた「正本に無いファイル」が install 後に消える（first-party、third-party とも）。
+  - third-party の取得失敗: 旧コピーが配備前と一致し、書きかけは残らない。
+  - install の途中で SIGTERM / SIGINT: 旧コピーが配備前と一致し、exit 143 / 130 で終わる。
+  - 旧コピーを戻せない場合: 戻し方が失敗の行に出て、旧コピーは一時ディレクトリに残る。次の `--dry-run` が WARN で知らせ、消さない。
+  - `--dry-run`: `mv` の予定を表示し、配備先を変えない。
+- `bash -n`（3.2 / 5.3）と `shellcheck -x scripts/deploy-skills`。警告は修正前からある SC2088 の 2 件だけである。
+- 実環境で `scripts/deploy-skills --dry-run`: `mv` の予定 38 件、failed 0。
+- 実環境への配備（failed 0 の確認）は push の後に行う。この追記の作成時点では未実施である。
+
+### わかったこと（未対処）
+
+- 認証の無い一時 HOME で third-party の skill 1 本（26 ファイル）を 2 agent 分取得したところ、2 回目の途中で `HTTP 403: API rate limit exceeded` になった（取得前の消費量は未確認）。失敗したのは個々のファイル（blob）の取得で、`gh skill install` はファイルごとに GitHub API を呼んでいるとみられる。決定 4 の「認証なしで動く」は 1 回の取得では成り立つが、pin を上げた直後に複数の skill を 2 agent 分取り直すと、匿名の上限に当たりうる。この追記の変更で、その場合も旧コピーは残る。
+- 撤去表の行が 1 つも無い manifest では、`retired_patterns` の `grep` が不一致で終わり、`set -o pipefail` のため script がメッセージを出さずに exit 1 する（試験用の最小 manifest で観測）。実際の manifest には撤去表があるので、現状では起きない。

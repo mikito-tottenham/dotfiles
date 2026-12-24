@@ -71,4 +71,4 @@ updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 - 初回の配備で、`gh skill install` が `deliverable-closeout` の frontmatter を不正な YAML として拒否した（`mapping values are not allowed in this context`）。説明文を 500 字に収めるために書き直したとき、引用符なしの値に「`in one pass: commit ...`」とコロン＋空白を入れたのが原因である。`scripts/skill-quick-validate` は 1 つ目のコロンで分けるだけなので、これを通していた。
 - `scripts/deploy-skills` は入れ直す前に配備先のディレクトリを消す。そのため install が失敗した skill は、直して再配備するまで配備先から消える。今回も `deliverable-closeout` が Claude Code と Codex の配備先から一時的に消えた。
 - 対処: 説明文からコロン＋空白を除いた。`scripts/skill-quick-validate` に、引用符なしの値に `: ` を含む frontmatter をエラーにする検査を足した（壊れた版を拒否し、既存の 22 skill は通ることを確認）。
-- 残した課題: `scripts/deploy-skills` が install の失敗時に旧コピーを残さない点は変えていない。
+- 残した課題: `scripts/deploy-skills` が install の失敗時に旧コピーを残さない点は変えていない。（同日、ADR-0073 の追記で対処した。install が失敗した skill の旧コピーは配備先に残る。）
