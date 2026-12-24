@@ -1,6 +1,6 @@
 ---
 name: deliverable-closeout
-description: Close out finished work and deliverables in one pass: commit and push to the default branch (PR only if the repo needs one), ask once for the Drive upload, save final PDF/Office outputs to the org's Drive via gws-account with md5 de-duplication, add Drive links to the repository index, and end with a copy-paste URL list. Also audits Drive links and index coverage read-only. Use when asked to 締めて, PRして, GHへ入れて, Driveに入れてリンク貼って, 成果物をDriveに保存して, 索引にリンクを追加して, そのままコピペできるリンクで, 成果物を棚卸し, or リンク切れを確認.
+description: Close out finished work and deliverables in one pass. Commit and push to the default branch (PR only if the repo needs one), ask once for the Drive upload, save final PDF/Office outputs to the org's Drive via gws-account with md5 de-duplication, add Drive links to the repository index, and end with a copy-paste URL list. Also audits Drive links and index coverage read-only. Use when asked to 締めて, PRして, GHへ入れて, Driveに入れてリンク貼って, 成果物をDriveに保存して, 索引にリンクを追加して, そのままコピペできるリンクで, 成果物を棚卸し, or リンク切れを確認.
 ---
 
 # Deliverable Closeout
