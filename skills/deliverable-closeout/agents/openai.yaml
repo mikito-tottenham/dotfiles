@@ -1,4 +1,4 @@
 interface:
   display_name: "Deliverable Closeout"
-  short_description: "Commit, PR, merge, and one Drive approval"
-  default_prompt: "Use $deliverable-closeout to wrap up this work: commit, push, open and merge the PR once checks pass, ask once for Drive approval, save outputs to Drive, link them in the repo index, and list the URLs."
+  short_description: "Commit, push, and one Drive approval"
+  default_prompt: "Use $deliverable-closeout to wrap up this work: commit and push to the default branch (PR only where the repo requires one), ask once for Drive approval, save outputs to Drive, link them in the repo index, and list the URLs."

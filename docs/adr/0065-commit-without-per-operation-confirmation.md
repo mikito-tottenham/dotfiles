@@ -3,6 +3,7 @@ title: "git commit は作業単位の完了時に確認なしで実行し、push
 date: 2026-09-22
 agent_model: "Claude Fable 5.1 (claude-fable-5-1)"
 status: accepted
+superseded_in_part_by: "ADR 0071, ADR 0088"
 ---
 
 # ADR 0065: git commit は作業単位の完了時に確認なしで実行し、push 以降は承認制のまま残す
