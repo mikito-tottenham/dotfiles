@@ -1,6 +1,6 @@
 ---
 title: "Skill Install Manifest"
-updated_at: 2026-12-24
+updated_at: 2026-12-25
 ---
 
 # Skill Install Manifest
@@ -167,6 +167,8 @@ gh skill install coji/natural-japanese skills/natural-japanese --pin 9a78a429640
 gh skill install RobTar97/japanese-writing-skills skills/japanese-business-writing --pin e4b1700464219c60da786f005a061bccffbbd4e3 --agent claude-code --scope user
 gh skill install RobTar97/japanese-writing-skills skills/japanese-business-writing --pin e4b1700464219c60da786f005a061bccffbbd4e3 --agent codex --scope user
 ```
+
+> 上の 4 行を認証なしで続けて実行すると、GitHub API の上限（60 回/時）に当たる（上限の対象は 1 行あたり 33 回または 13 回、合計 92 回。2026-12-25 実測）。手動で実行するときは `ghrun gh skill install ...` と token を付けること。`scripts/deploy-skills` は skill 1 本につき 1 回だけ取得し、Codex 用は取得したコピーを複製する（合計 46 回。ADR-0073 の 2026-12-25 その 2 の追記）。
 
 pin を上げるとき、skill を追加・削除するときは、この節と `scripts/skill-lists.sh` の `third_party_pins` を同時に更新する（`scripts/deploy-skills` の preflight が一致を検査する。`bootstrap-web` / `verify-cloud-parity` は `skill-lists.sh` を読むので個別更新は不要）。`scripts/deploy-skills` は配備コピーの `metadata.github-pinned` が同じ SHA なら skip し、違えば `rm -rf` してから上記と同じ `gh skill install --pin` を実行する（公開 repo の匿名取得で、GitHub 認証は不要）。
 

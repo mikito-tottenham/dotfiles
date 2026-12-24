@@ -21,7 +21,9 @@
 #   4. third-party: skill-lists.sh の pin (commit SHA) どおり
 #      `gh skill install <owner/repo> <path> --pin <sha> --agent <agent> --scope user -f` で入れる。
 #      配備コピーの metadata.github-pinned が同じ SHA なら skip する。入れ替えは 3 と同じ
-#      (失敗時は旧コピーを戻す)。
+#      (失敗時は旧コピーを戻す)。取得は skill 1 本につき 1 回にする: Claude Code 用に取得したら、
+#      Codex 用はその取得したばかりのコピーを複製する (取得 1 回で GitHub API を数十回呼び、
+#      認証なしの上限は 60 回/時。agent ごとに取得すると現在の 2 本で 92 回になる。2026-12-25 実測)。
 #   5. 二重配備の解消: ~/.agents/skills に有効な配備がある skill だけ、~/.codex/skills の同名コピーを
 #      2 と同じ退避先へ mv する。Codex 同梱 (.system / hatch-pet 等) は触らない。
 #
@@ -47,7 +49,7 @@ DRY_RUN=false
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
-    -h|--help) sed -n '2,39p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^# 終了コード/p' "$0"; exit 0 ;;
     *) printf 'deploy-skills: unknown option: %s\n' "$arg" >&2; exit 1 ;;
   esac
 done
@@ -224,13 +226,21 @@ retire_in "$CODEX_DIR"  codex-skills  "${codex_skills[@]}"
 log "撤去: ${#retired[@]} 件"
 
 # ---- 3. first-party ---------------------------------------------------------
-GH_ERR=""
-gh_install() { # $@ = gh skill install の引数。source root で実行し、失敗時は stderr の末尾を GH_ERR に残す
+STEP_ERR=""
+gh_install() { # $@ = gh skill install の引数。source root で実行し、失敗時は stderr の末尾を STEP_ERR に残す
   local err
-  GH_ERR=""
+  STEP_ERR=""
   if [ "$DRY_RUN" = true ]; then log "[dry-run] would: (cd $SOURCE && gh skill install $*)"; return 0; fi
   if err="$(cd "$SOURCE" && gh skill install "$@" 2>&1 >/dev/null)"; then return 0; fi
-  GH_ERR="$(printf '%s\n' "$err" | tail -1)"
+  STEP_ERR="$(printf '%s\n' "$err" | tail -1)"
+  return 1
+}
+copy_install() { # $1=複製元 (この実行で取得したばかりの配備コピー) $2=複製先。失敗時は stderr の末尾を STEP_ERR に残す
+  local err
+  STEP_ERR=""
+  if [ "$DRY_RUN" = true ]; then log "[dry-run] would: cp -Rp $1 $2"; return 0; fi
+  if err="$(mkdir -p "${2%/*}" 2>&1 && cp -Rp "$1" "$2" 2>&1)"; then return 0; fi
+  STEP_ERR="$(printf '%s\n' "$err" | tail -1)"
   return 1
 }
 # 既存の配備コピーを入れ替えて install する。-f だけでは正本から消えたファイルが配備先に残るので、旧コピーは
@@ -248,9 +258,10 @@ swap_restore() { # どかした旧コピーを配備先へ戻す (install が残
   SWAP_BAK=""
   rmdir "${bak%/*}" 2>/dev/null || true
 }
-swap_install() { # $1=dest $2=name, 以降 = gh skill install の引数。失敗時は理由を INSTALL_ERR に残す
-  local dest="$1" name="$2" tmp=""; shift 2
-  INSTALL_ERR=""
+swap_install() { # $1=dest $2=name $3=gh_install | copy_install, 以降 = その引数。失敗時は理由を INSTALL_ERR に残す
+  local dest="$1" name="$2" how="$3" tmp="" what="gh skill install"; shift 3
+  [ "$how" = copy_install ] && what="取得したコピーの複製"
+  INSTALL_ERR=""; STEP_ERR=""
   if [ -d "$dest/$name" ]; then
     if [ "$DRY_RUN" = true ]; then
       log "[dry-run] would: mv $dest/$name $dest.deploy-swap.XXXXXX/ (install 成功で削除、失敗で復元)"
@@ -267,12 +278,12 @@ swap_install() { # $1=dest $2=name, 以降 = gh skill install の引数。失敗
       SWAP_DEST="$dest/$name"; SWAP_BAK="$tmp/$name"
     fi
   fi
-  if gh_install "$@"; then
+  if "$how" "$@"; then
     SWAP_BAK=""  # 削除より先に空にする (削除の途中で止められても、消しかけの旧コピーを戻さない)
     if [ -n "$tmp" ]; then rm -rf "$tmp" || warn "一時ディレクトリを消せなかった: $tmp"; fi
     return 0
   fi
-  INSTALL_ERR="gh skill install 失敗: ${GH_ERR:-unknown}"
+  INSTALL_ERR="$what 失敗: ${STEP_ERR:-unknown}"
   if [ -n "$tmp" ]; then
     if swap_restore; then
       INSTALL_ERR+=" (旧コピーを配備先に残した)"
@@ -304,7 +315,7 @@ install_first_party() { # $1=agent $2=dest $3.. names
   for s in "$@"; do
     i=$((i + 1))
     if [ ! -d "$SOURCE/skills/$s" ]; then record_fail "[$agent $i/$n] $s: source に skills/$s が無い"; continue; fi
-    if swap_install "$dest" "$s" . "$s" --from-local --agent "$agent" --scope user -f; then
+    if swap_install "$dest" "$s" gh_install . "$s" --from-local --agent "$agent" --scope user -f; then
       installed+=("$agent:$s")
       log "  [$i/$n] $VERB $s"
     else
@@ -333,30 +344,46 @@ fi
 pinned_matches() { # $1=dir $2=name $3=sha -> 0 if deployed copy is pinned at sha
   [ "$(read_metadata "$1/$2/SKILL.md" github-pinned)" = "$3" ]
 }
+fetch_hint() { # 取得に失敗した行へ添える手がかり
+  case "$STEP_ERR" in
+    *"rate limit"*) printf '%s' " (GitHub API の上限。認証なしの枠は 60 回/時。枠が戻ってから再実行するか、ghrun scripts/deploy-skills で token を付けて再実行すること。入った分は skip される)" ;;
+    *) printf '%s' " (network?)" ;;
+  esac
+}
 install_third_party() {
-  local n=${#third_party_pins[@]} i=0 p repo sha path name
+  local n=${#third_party_pins[@]} i=0 p repo sha path name fresh
   log "third-party: $n 件 (pin が一致する配備コピーは skip)"
   for p in ${third_party_pins[@]+"${third_party_pins[@]}"}; do
     i=$((i + 1))
     IFS='|' read -r repo sha path name <<<"$p"
+    fresh=""  # この実行で取得したばかりの配備コピー。codex 側の複製元にする
     # claude-code
     if pinned_matches "$CLAUDE_DIR" "$name" "$sha"; then
       skipped+=("claude-code:$name"); log "  [$i/$n] skip claude-code $name (pinned ${sha:0:7})"
     else
-      if swap_install "$CLAUDE_DIR" "$name" "$repo" "$path" --pin "$sha" --agent claude-code --scope user -f; then
+      if swap_install "$CLAUDE_DIR" "$name" gh_install "$repo" "$path" --pin "$sha" --agent claude-code --scope user -f; then
         installed+=("claude-code:$name"); log "  [$i/$n] $VERB claude-code $name @${sha:0:7}"
+        fresh="$CLAUDE_DIR/$name"
       else
-        record_fail "[third-party $i/$n] claude-code $name: $INSTALL_ERR (network?)"
+        record_fail "[third-party $i/$n] claude-code $name: $INSTALL_ERR$(fetch_hint)"
       fi
     fi
     # codex (~/.agents/skills)
     if pinned_matches "$AGENTS_DIR" "$name" "$sha"; then
       skipped+=("codex:$name"); log "  [$i/$n] skip codex $name (pinned ${sha:0:7})"
+    elif [ -n "$fresh" ]; then
+      # 同じ内容をもう一度取得しない。2 つの agent 向けの取得結果は同一 (2026-12-25 に diff -r で確認)。
+      # 前から置いてあるコピーは実行時の生成物 (__pycache__ など) を含みうるので、複製元にしない。
+      if swap_install "$AGENTS_DIR" "$name" copy_install "$fresh" "$AGENTS_DIR/$name"; then
+        installed+=("codex:$name"); log "  [$i/$n] $VERB codex $name @${sha:0:7} (claude-code 用に取得したコピーを複製)"
+      else
+        record_fail "[third-party $i/$n] codex $name: $INSTALL_ERR"
+      fi
     else
-      if swap_install "$AGENTS_DIR" "$name" "$repo" "$path" --pin "$sha" --agent codex --scope user -f; then
+      if swap_install "$AGENTS_DIR" "$name" gh_install "$repo" "$path" --pin "$sha" --agent codex --scope user -f; then
         installed+=("codex:$name"); log "  [$i/$n] $VERB codex $name @${sha:0:7}"
       else
-        record_fail "[third-party $i/$n] codex $name: $INSTALL_ERR (network?)"
+        record_fail "[third-party $i/$n] codex $name: $INSTALL_ERR$(fetch_hint)"
       fi
     fi
   done
