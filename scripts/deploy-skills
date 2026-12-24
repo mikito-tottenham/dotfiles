@@ -158,13 +158,16 @@ is_third_party_name() { # $1=name
   return 1
 }
 # manifest の「撤去済み」宣言: 見出し `### `name`（撤去済み）` と撤去表の行 `| `name` | 20xx-..`
+# grep は一致が無いと 1 を返す。宣言が 1 つも無い manifest でも pipefail で script ごと黙って終了しないよう、
+# 1 は成功として扱う (2 以上 = manifest を読めないなどは失敗のままにし、呼び出し側で die する)。
+grep_nomatch_ok() { grep "$@" || [ $? -eq 1 ]; }
 retired_patterns() {
   # shellcheck disable=SC2016  # バッククォートは manifest の Markdown 記法で、展開意図ではない
-  { grep -E '^#{2,4}[[:space:]]+`[^`]+`[[:space:]]*(（|\()撤去済み' "$MANIFEST" | sed -E 's/^#+[[:space:]]+`([^`]+)`.*/\1/'
-    grep -E '^\|[[:space:]]*`[^`]+`[[:space:]]*\|[[:space:]]*20[0-9]{2}-' "$MANIFEST" | sed -E 's/^\|[[:space:]]*`([^`]+)`.*/\1/'
+  { grep_nomatch_ok -E '^#{2,4}[[:space:]]+`[^`]+`[[:space:]]*(（|\()撤去済み' "$MANIFEST" | sed -E 's/^#+[[:space:]]+`([^`]+)`.*/\1/' &&
+    grep_nomatch_ok -E '^\|[[:space:]]*`[^`]+`[[:space:]]*\|[[:space:]]*20[0-9]{2}-' "$MANIFEST" | sed -E 's/^\|[[:space:]]*`([^`]+)`.*/\1/'
   } | sort -u
 }
-RETIRED_PATTERNS="$(retired_patterns)"
+RETIRED_PATTERNS="$(retired_patterns)" || die "manifest の撤去済み宣言を読めなかった: $MANIFEST"
 is_declared_retired() { # $1=name (glob 対応)
   local pat
   while IFS= read -r pat; do

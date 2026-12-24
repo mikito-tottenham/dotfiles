@@ -5,7 +5,7 @@ worked_at: 2026-10-23 JST
 agent_model: "Claude Fable 5.1 (claude-fable-5-1)"
 status: proposed
 related_adr: ["0045", "0058", "0069", "0072"]
-updated_at: 2026-12-24
+updated_at: 2026-12-25
 updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 ---
 
@@ -164,4 +164,16 @@ ephemeral 環境（`scripts/bootstrap-web`、ADR-0045・ADR-0058）に限って�
 ### わかったこと（未対処）
 
 - 認証の無い一時 HOME で third-party の skill 1 本（26 ファイル）を 2 agent 分取得したところ、2 回目の途中で `HTTP 403: API rate limit exceeded` になった（取得前の消費量は未確認）。失敗したのは個々のファイル（blob）の取得で、`gh skill install` はファイルごとに GitHub API を呼んでいるとみられる。決定 4 の「認証なしで動く」は 1 回の取得では成り立つが、pin を上げた直後に複数の skill を 2 agent 分取り直すと、匿名の上限に当たりうる。この追記の変更で、その場合も旧コピーは残る。
-- 撤去表の行が 1 つも無い manifest では、`retired_patterns` の `grep` が不一致で終わり、`set -o pipefail` のため script がメッセージを出さずに exit 1 する（試験用の最小 manifest で観測）。実際の manifest には撤去表があるので、現状では起きない。
+- 撤去表の行が 1 つも無い manifest では、`retired_patterns` の `grep` が不一致で終わり、`set -o pipefail` のため script がメッセージを出さずに exit 1 する（試験用の最小 manifest で観測）。実際の manifest には撤去表があるので、現状では起きない。（2026-12-25 の追記で対処した。）
+
+## 追記（2026-12-25）: 撤去済みの宣言が無い manifest で黙って終了する不具合を直す
+
+- **不具合。** `retired_patterns` は、撤去済みの見出しと撤去表を `grep | sed` で読む。撤去表の行が 1 つも無い manifest では、表の `grep` が一致なし（1）で終わる。`set -o pipefail` でその 1 が代入 `RETIRED_PATTERNS="$(retired_patterns)"` まで伝わり、`set -e` で script が終了していた。メッセージは出ない。見出しの宣言だけがある manifest でも同じである。実際の manifest には撤去表があるので、これまで表に出なかった。
+- **対処。** `grep` の一致なし（1）を成功として扱う。2 以上（manifest を読めないなど）は失敗のままにし、`manifest の撤去済み宣言を読めなかった` と出して exit 1 する。見出しと表のどちらの `grep` が失敗しても止まるよう、2 つを `&&` でつないだ。正規表現は変えていない。
+- **検証。** 一時 HOME の試験 27 項目が bash 3.2 と 5.3 で通った。
+  - 修正前: 宣言の無い manifest と、見出しの宣言だけの manifest で exit 1 になり、ERROR も WARN も出ない（再現）。撤去表だけの manifest は exit 0。
+  - 修正後: 宣言の無い manifest で exit 0・撤去 0 件・failed 0。宣言していない skill は退避されない。見出しだけ・表だけ・両方の manifest で、宣言した skill だけが退避される。
+  - `grep` が 2 を返す場合（偽の `grep` でまねた）: ERROR を出して exit 1 し、撤去の走査へ進まない。
+  - 実際の manifest では、修正の前後で `retired_patterns` の出力が同一（18 件）で、実環境の `--dry-run` のログも同一だった。
+  - 2026-12-24 の追記の試験 65 項目も、bash 3.2 と 5.3 で通る。
+- 実環境への配備はやり直していない。`--dry-run` で修正の前後の動きが同じことを確かめた。
