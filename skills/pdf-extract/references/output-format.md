@@ -37,7 +37,7 @@ confidence_overall: high|medium|low       # str。厳しめに自己評価する
 
 任意キー: `notes_summary`（認識上の特記を短く）、`pdf_pages`、`pdf_size_bytes`、`pdf_sha256`、`prompt_sha256`
 
-`cache_key` の形式は移行前の repo ローカル版と同じで、既存 artifact の cache を引き継げる。プロンプト本文を変えたときは `prompt_sha256` が変わるので、再生成が必要か親が判断し、必要なら `--force` を付ける。
+`cache_key` の形式は移行前の repo ローカル版と同じで、既存 artifact の cache を引き継げる。`--prompt-text`（`inline`）は `prompt_sha256` が既存 artifact と違うか記録が無ければ、スクリプトが自動で再生成する。`--prompt-id` のテンプレート本文を変えたときは cache hit のまま stderr に警告が出るので、再生成が必要か親が判断し、必要なら `--force` を付ける。
 
 ## 本文
 

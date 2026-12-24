@@ -94,10 +94,11 @@ def merged_status(cwd: Path, branch: str, base_ref: str) -> str:
 
 
 def pr_for_branch(cwd: Path, branch: str) -> str:
-    if shutil.which("gh") is None:
-        return "gh unavailable"
+    if shutil.which("ghrun") is None:
+        return "ghrun unavailable"
     result = run(
         [
+            "ghrun",
             "gh",
             "pr",
             "list",

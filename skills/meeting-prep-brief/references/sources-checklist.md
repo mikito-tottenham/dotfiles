@@ -1,6 +1,6 @@
 ---
 title: 情報源チェックリストと取得レシピ
-updated: "2026-10-03"
+updated: "2026-12-24"
 source: 業務 repo の定例会議 Skill（references/sources.md）を一般化
 ---
 
@@ -52,6 +52,7 @@ python3 <skill-dir>/scripts/fetch_gmail.py --profile <profile> --after <YYYY/MM/
 python3 <skill-dir>/scripts/fetch_threads.py --profile <profile> --ids .context/<task>/ids.txt --out .context/<task>
 ```
 
+- どちらの script も、取得に失敗すると 0 以外で終わる（`fetch_gmail.py` は一覧の失敗で 1、どちらも一部の失敗で 3）。0 以外のときは「該当なし」とせず、「未確認」と理由を記録する。
 - `--after` は前回開催日の前日。既定で `-category:promotions` を付ける。
 - 選別の目安: 会議の相手先、税理士・会計・銀行・決済・電子契約・契約書・請求書・会議ツールの自動要約。SaaS の通知や広告は除く。
 - 件数が多い本文の読み込みはサブエージェントに渡す。

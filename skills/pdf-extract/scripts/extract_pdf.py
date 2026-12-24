@@ -107,7 +107,7 @@ def find_prompt(prompt_id: str, repo_root: Path, prompts_dir: Path | None) -> Pa
     raise AssertionError  # unreachable
 
 
-def read_existing_cache_key(path: Path) -> str | None:
+def read_existing_meta(path: Path, key: str) -> str | None:
     if not path.exists():
         return None
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -118,7 +118,7 @@ def read_existing_cache_key(path: Path) -> str | None:
         return None
     for line in text[3:end].splitlines():
         line = line.strip()
-        if line.startswith("cache_key:"):
+        if line.startswith(f"{key}:"):
             return line.split(":", 1)[1].strip().strip("\"'")
     return None
 
@@ -224,7 +224,16 @@ def main() -> int:
     pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
     cache_key = f"{pdf_sha[:16]}_{prompt_id}_codex_{model}_{effort}"
 
-    if not args.force and read_existing_cache_key(artifact_path) == cache_key:
+    prompt_sha = hashlib.sha256(prompt_body.encode("utf-8")).hexdigest()
+    cache_hit = not args.force and read_existing_meta(artifact_path, "cache_key") == cache_key
+    if cache_hit and read_existing_meta(artifact_path, "prompt_sha256") != prompt_sha:
+        if prompt_id == "inline":
+            # cache key はインラインの本文を区別しないので、本文が違えば別の指示として作り直す
+            log("inline prompt differs from the existing artifact; regenerate")
+            cache_hit = False
+        else:
+            log("WARNING: prompt body differs from (or is not recorded in) the cached artifact; use --force to regenerate")
+    if cache_hit:
         log("cache hit; skip regeneration")
         print(json.dumps({
             "status": "success", "extraction_backend": "codex",
@@ -284,7 +293,7 @@ def main() -> int:
         "confidence_overall": confidence,
         "pdf_size_bytes": len(pdf_bytes),
         "pdf_sha256": pdf_sha,
-        "prompt_sha256": hashlib.sha256(prompt_body.encode("utf-8")).hexdigest(),
+        "prompt_sha256": prompt_sha,
     })
     artifact_path.write_text(fm + body.lstrip("\n"), encoding="utf-8")
     log(f"done: {artifact_path}")

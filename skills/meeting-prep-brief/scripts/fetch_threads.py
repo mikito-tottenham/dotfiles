@@ -5,6 +5,7 @@
 usage: fetch_threads.py --profile <gws-profile> --ids ids.txt --out .context/<dir>
 ids.txt: threadId を空白か改行区切りで列挙
 出力: <out>/threads/<threadId>.md
+終了コード: 0 = 全件取得 / 3 = 取得に失敗したスレッドがある
 
 取り込み元: 業務 repo の定例会議 Skill（scripts/fetch_threads.py）。
 """
@@ -14,6 +15,7 @@ import html
 import json
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -42,7 +44,7 @@ def walk(p, acc):
         walk(c, acc)
 
 
-def main() -> None:
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--profile', required=True, help='gws-account のプロファイル')
     ap.add_argument('--ids', required=True, help='threadId 一覧ファイル')
@@ -56,7 +58,7 @@ def main() -> None:
     ok = 0
     for i, tid in enumerate(ids):
         r = gws(a.profile, 'gmail', 'users', 'threads', 'get', '--params', json.dumps({'userId': 'me', 'id': tid, 'format': 'full'}))
-        if not r:
+        if r is None:
             continue
         parts = []
         for m in r['messages']:
@@ -70,7 +72,11 @@ def main() -> None:
         ok += 1
         print(f"{i + 1}/{len(ids)} {tid} msgs={len(r['messages'])} {time.time() - t0:.0f}s", flush=True)
     print(f'done {ok}/{len(ids)} {time.time() - t0:.0f}s', flush=True)
+    if ok < len(ids):
+        print(f'PARTIAL 取得に失敗したスレッド {len(ids) - ok} 件', flush=True)
+        return 3
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -18,11 +18,22 @@ done
 
 GIT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 
-if ! command -v python3 >/dev/null 2>&1; then
-  printf '%s\n' '{"marketplace_plugins":[],"global_skills":[],"project_skills":[],"codex_marketplaces":[],"codex_plugins":[],"codex_system_skills":[],"skills":[],"collisions":[],"project_root":null,"skill_sources":null,"errors":[{"code":"NO_PYTHON3","path":"","reason":"python3 not found in PATH"}]}'
+# list_data.py also imports lib/common.py (tomllib), so pick a 3.11+ interpreter
+# the same way as executable_doctor.sh.
+PYTHON=""
+for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+  if command -v "${candidate}" >/dev/null 2>&1 \
+    && "${candidate}" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    PYTHON="$(command -v "${candidate}")"
+    break
+  fi
+done
+
+if [[ -z "${PYTHON}" ]]; then
+  printf '%s\n' '{"marketplace_plugins":[],"global_skills":[],"project_skills":[],"codex_marketplaces":[],"codex_plugins":[],"codex_system_skills":[],"skills":[],"collisions":[],"project_root":null,"skill_sources":null,"errors":[{"code":"NO_PYTHON3","path":"","reason":"python3 >= 3.11 (tomllib) not found in PATH; tried python3, python3.14, python3.13, python3.12, python3.11"}]}'
   exit 0
 fi
 
-exec python3 "${LIB_SCRIPT}" \
+exec "${PYTHON}" "${LIB_SCRIPT}" \
   --full="${FULL_MODE}" \
   --git-root="${GIT_ROOT}"

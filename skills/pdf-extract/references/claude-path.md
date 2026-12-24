@@ -32,8 +32,8 @@ title: pdf-extract の Claude 経路（Codex 不在時の代替経路）
 
    `model` には実行中の自分のモデル ID を入れる。skill 本文に例として書かない
 
-6. 出力パスに既存ファイルがあれば frontmatter の `cache_key` を比べる。一致すれば `--force` 相当の指示が無い限り再生成しない
-7. frontmatter（`backend_effort: null`、`backend_tier: null`）と本文を書き出す
+6. 出力パスに既存ファイルがあれば frontmatter の `cache_key` を比べる。一致すれば `--force` 相当の指示が無い限り再生成しない。ただし `prompt_id: inline` では、`prompt_sha256`（プロンプト本文の SHA-256）も今回の本文と一致する場合に限る。違うか記録が無ければ再生成する
+7. frontmatter（`backend_effort: null`、`backend_tier: null`、`prompt_sha256`）と本文を書き出す
 8. 結果を報告する
 
    ```json

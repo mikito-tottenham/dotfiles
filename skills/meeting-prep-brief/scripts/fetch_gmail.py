@@ -3,6 +3,7 @@
 
 usage: fetch_gmail.py --profile <gws-profile> --after YYYY/MM/DD --out .context/<dir> [--query '-category:promotions']
 出力: <out>/gmail_meta.json（id, threadId, date, from, to, subject, snippet, labels）
+終了コード: 0 = 全件取得 / 1 = 一覧の取得に失敗（JSON は書かない）/ 3 = 一部のメッセージの取得に失敗
 進捗は標準出力に出す（100 通あたり約 70 秒が目安）。
 
 取り込み元: 業務 repo の定例会議 Skill（scripts/fetch_gmail.py）。
@@ -11,6 +12,7 @@ usage: fetch_gmail.py --profile <gws-profile> --after YYYY/MM/DD --out .context/
 import argparse
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -23,7 +25,7 @@ def gws(profile: str, *args: str):
     return json.loads(r.stdout)
 
 
-def main() -> None:
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--profile', required=True, help='gws-account のプロファイル')
     ap.add_argument('--after', required=True, help='YYYY/MM/DD（この日を含まない。前回会議の前日を指定）')
@@ -42,8 +44,9 @@ def main() -> None:
         if tok:
             p['pageToken'] = tok
         res = gws(a.profile, 'gmail', 'users', 'messages', 'list', '--params', json.dumps(p))
-        if not res:
-            break
+        if res is None:
+            print('FAILED 一覧の取得に失敗。gmail_meta.json は書かない（該当なしではなく未確認）', flush=True)
+            return 1
         msgs += res.get('messages', [])
         tok = res.get('nextPageToken')
         print(f'list: total={len(msgs)} next={bool(tok)} elapsed={time.time() - t0:.0f}s', flush=True)
@@ -54,7 +57,7 @@ def main() -> None:
     for i, m in enumerate(msgs):
         r = gws(a.profile, 'gmail', 'users', 'messages', 'get', '--params', json.dumps(
             {'userId': 'me', 'id': m['id'], 'format': 'metadata', 'metadataHeaders': ['Subject', 'From', 'To', 'Date']}))
-        if not r:
+        if r is None:
             continue
         h = {x['name']: x['value'] for x in r['payload'].get('headers', [])}
         rows.append({'id': m['id'], 'threadId': m['threadId'], 'date': h.get('Date'), 'from': h.get('From'),
@@ -63,7 +66,11 @@ def main() -> None:
             print(f'get {i + 1}/{len(msgs)} elapsed={time.time() - t0:.0f}s', flush=True)
     (out / 'gmail_meta.json').write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding='utf-8')
     print(f'done {len(rows)}/{len(msgs)} {time.time() - t0:.0f}s -> {out / "gmail_meta.json"}', flush=True)
+    if len(rows) < len(msgs):
+        print(f'PARTIAL 取得に失敗したメッセージ {len(msgs) - len(rows)} 件', flush=True)
+        return 3
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

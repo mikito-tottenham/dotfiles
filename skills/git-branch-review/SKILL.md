@@ -24,7 +24,7 @@ Build a current, conservative view of local and remote Git branch state before d
    - remote behind count is greater than `0`
    - `git pull --ff-only` succeeds
 5. Summarize local branches with upstream, ahead/behind counts, merge status relative to `origin/HEAD` or `origin/main`, and latest commit subject.
-6. When GitHub context is available, correlate local branch names with PRs using `gh pr list --state all --head <branch>`. Treat missing `gh` auth or missing PRs as information gaps, not proof that no review happened.
+6. When GitHub context is available, correlate local branch names with PRs using `ghrun gh pr list --state all --head <branch>`. Treat missing `ghrun`, missing auth, or missing PRs as information gaps, not proof that no review happened.
 7. Report recommended next actions separately from facts. Do not delete, rebase, force-push, or merge branches unless the user explicitly asks after seeing the branch review.
 
 ## Script
@@ -41,9 +41,9 @@ Useful options:
 
 - `--fast-forward-clean`: update only the current branch, and only when the safety conditions above hold.
 - `--no-fetch`: inspect without refreshing remotes.
-- `--no-pr`: skip `gh pr list` calls.
+- `--no-pr`: skip `ghrun gh pr list` calls.
 
-The script prints progress before network-sensitive work and emits a Markdown report. It uses only `git`, optional `gh`, and the Python standard library.
+The script prints progress before network-sensitive work and emits a Markdown report. It uses only `git`, optional `ghrun gh`, and the Python standard library.
 
 ## Fleet Mode (many repositories)
 
@@ -70,7 +70,7 @@ Include:
 
 - current branch, upstream, worktree cleanliness, ahead/behind counts, and whether a fast-forward ran or was skipped
 - local branch table with upstream, ahead/behind, merged/not merged relative to default remote ref, PR status, last update, tip SHA, and subject
-- explicit gaps such as `gh unavailable`, fetch failure, no upstream, detached HEAD, or ambiguous default branch
+- explicit gaps such as `ghrun unavailable`, fetch failure, no upstream, detached HEAD, or ambiguous default branch
 - concrete next actions, for example `pull --ff-only`, inspect a dirty diff, push an unpublished branch, close a merged PR branch, or ask a collaborator about an unmerged branch
 
 Do not present inferred PR state as certain when `gh` could not query GitHub.

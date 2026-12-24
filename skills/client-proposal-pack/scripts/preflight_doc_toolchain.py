@@ -47,8 +47,8 @@ HINTS = {
     "pypdf": ("python3 -m venv .venv && .venv/bin/pip install pypdf（Homebrew の python は PEP 668 で直接の導入を拒否する）",) * 2,
     "python-pptx": (".venv/bin/pip install python-pptx",) * 2,
     "markitdown": (".venv/bin/pip install 'markitdown[pptx]'",) * 2,
-    "jp-font": ("macOS 標準のヒラギノで足りる。追加するなら brew install --cask font-noto-sans-cjk-jp",
-                "sudo apt-get install -y fonts-noto-cjk（または fonts-ipaexfont）"),
+    "jp-font": ("brew install --cask font-biz-udpgothic font-biz-udpmincho",
+                "BIZ UDPGothic / BIZ UDPMincho の Regular と Bold の .ttf（SIL OFL）を ~/.local/share/fonts に置く"),
 }
 
 found: dict[str, dict] = {}
@@ -162,9 +162,10 @@ def check_fonts() -> None:
             for f in Path(d).glob("*"):
                 if any(k in f.name for k in ("ヒラギノ", "Hiragino", "NotoSansCJK", "NotoSansJP", "IPAex", "BIZUD")):
                     families.add(f.stem)
-    preferred = [f for f in sorted(families) if any(k in f for k in ("Hiragino", "ヒラギノ", "Noto Sans CJK JP", "Noto Sans JP", "IPAex", "BIZ UD"))]
+    preferred = [f for f in sorted(families) if any(k in f for k in ("BIZ UDP", "BIZUDP"))]
     note("jp-font", bool(families),
-         f"日本語対応 {len(families)} 種。推奨候補: {', '.join(preferred[:4]) or 'なし'}")
+         f"日本語対応 {len(families)} 種。推奨候補: {', '.join(preferred[:4]) or 'なし'}。"
+         "PDF はヒラギノ・Noto CJK だと Type 3 になるので、BIZ UDP の .ttf を @font-face で読み込む（references/build-routes.md）")
 
 
 def route_status() -> dict[str, tuple[bool, list[str]]]:

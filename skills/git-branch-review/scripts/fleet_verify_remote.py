@@ -56,7 +56,7 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--list", default="remote_delete_mine", choices=["remote_delete_mine", "remote_merged_others"])
     ap.add_argument("--repo", action="append", default=[], help="limit to slugs containing this (repeatable)")
-    ap.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (no --prune is ever used here)")
+    ap.add_argument("--no-fetch", action="store_true", help="skip git fetch origin (tips are still read with ls-remote; no --prune is ever used here)")
     args = ap.parse_args()
 
     items = load_json(args.plan)[args.list]
@@ -72,7 +72,18 @@ def main() -> int:
     for n, ((slug, path), its) in enumerate(by_repo.items(), 1):
         log(f"({n}/{len(by_repo)}) {slug}")
         if not args.no_fetch:
-            git(path, "fetch", "--quiet", "origin", timeout=180)
+            f = git(path, "fetch", "--quiet", "origin", timeout=180)
+            if f.returncode != 0:
+                log(f"    fetch failed, repo skipped (no commands emitted): {f.stderr.strip()[:200]}")
+                doc["repos"].append({"repo": slug, "path": path, "delete": [], "skipped": [], "error": "git fetch failed"})
+                continue
+        # Tips come from origin itself: remote-tracking refs can be stale and keep branches already deleted there.
+        ls = git(path, "ls-remote", "--heads", "origin", timeout=180)
+        if ls.returncode != 0:
+            log(f"    ls-remote failed, repo skipped (no commands emitted): {ls.stderr.strip()[:200]}")
+            doc["repos"].append({"repo": slug, "path": path, "delete": [], "skipped": [], "error": "git ls-remote failed"})
+            continue
+        tips = {ref.removeprefix("refs/heads/"): sha for sha, ref in (ln.split("\t", 1) for ln in ls.stdout.splitlines())}
         dref = f"origin/{default_branch(path)}"
         checkouts = its[0].get("checkouts")
         held, err = checkout_holds(checkouts, {it["branch"] for it in its}) if checkouts else (
@@ -92,7 +103,7 @@ def main() -> int:
         for it in its:
             br = it["branch"]
             h = held.get(br)
-            tip = git(path, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{br}").stdout.strip()
+            tip = tips.get(br, "")
             if not tip:
                 reason = "already gone on origin"
             elif not tip.startswith(it["tip"]) and not it["tip"].startswith(tip):
