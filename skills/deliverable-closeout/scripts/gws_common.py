@@ -45,6 +45,34 @@ def gws(profile: str, args: list[str], cwd: str | None = None, retries: int = 3,
     raise RuntimeError(f"gws-account {profile} {' '.join(args[:3])} failed: {last}")
 
 
+def gws_try(profile: str, args: list[str], timeout: int = 120) -> tuple[dict | None, dict | None]:
+    """Run gws-account once without raising: ``(doc, None)`` on success, ``(None, error)`` otherwise.
+
+    For lookups where an API error is an answer rather than a failure (a 404 on ``files get`` means
+    "deleted or not visible to this account"). ``error`` is ``{"code", "reason", "text"}``; code and
+    reason come from the JSON error body and are None for a timeout or unparseable output. The caller
+    decides what to retry and logs it.
+    """
+    try:
+        r = subprocess.run(["gws-account", profile, *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, {"code": None, "reason": "timeout", "text": f"timeout after {timeout}s"}
+    doc = None
+    start = r.stdout.find("{")
+    if start >= 0:
+        try:
+            doc = json.loads(r.stdout[start:])
+        except json.JSONDecodeError:
+            doc = None
+    if r.returncode == 0 and isinstance(doc, dict) and "error" not in doc:
+        return doc, None
+    err = doc.get("error") if isinstance(doc, dict) else None
+    err = err if isinstance(err, dict) else {}
+    code = err.get("code")
+    return None, {"code": code if isinstance(code, int) else None, "reason": err.get("reason"),
+                  "text": (r.stderr.strip() or r.stdout.strip())[-200:]}
+
+
 def q_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace("'", "\\'")
 

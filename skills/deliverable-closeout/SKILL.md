@@ -1,6 +1,6 @@
 ---
 name: deliverable-closeout
-description: Close out finished work and deliverables in one pass. Confirm target files, commit and push to the default branch without per-step confirmation (PR only if the repo needs one), ask once for the Google Drive upload, save final PDF/Office outputs to the organization's Drive through gws-account with md5 de-duplication, add Drive links to the repository index, and finish with a copy-paste URL list. Use when asked to 締めて, PRして, GHへ入れて, Driveに入れてリンク貼って, 成果物をDriveに保存して, 索引にリンクを追加して, or そのままコピペできるリンクで.
+description: Close out finished work and deliverables in one pass: commit and push to the default branch (PR only if the repo needs one), ask once for the Drive upload, save final PDF/Office outputs to the org's Drive via gws-account with md5 de-duplication, add Drive links to the repository index, and end with a copy-paste URL list. Also audits Drive links and index coverage read-only. Use when asked to 締めて, PRして, GHへ入れて, Driveに入れてリンク貼って, 成果物をDriveに保存して, 索引にリンクを追加して, そのままコピペできるリンクで, 成果物を棚卸し, or リンク切れを確認.
 ---
 
 # Deliverable Closeout
@@ -50,6 +50,20 @@ description: Close out finished work and deliverables in one pass. Confirm targe
    - 最終返答の末尾に、そのままコピペできる一覧を付ける: push した commit（PR 経由なら PR URL とマージ結果）、Drive リンク（`scripts/drive_upload.py --results $D/12-upload-results.json --links` の出力）、commit ハッシュ、保留・未実施の項目とその理由
    - 実行結果は `$D/90-result.md`（task / phase_or_step / created_at の Front Matter 付き）に残す
 
+## 棚卸し（audit）
+
+リポジトリ文書中の Drive リンクが実物に届くか、成果物が Drive と索引の両方にあるかを、読み取りだけで確かめる手順。締めとは別に、複数のリポジトリをまとめて点検するときに使う。Drive もリポジトリも変更しない。直す作業（索引への追記、Drive 保存）は結果をユーザーに見せてから、上の Workflow で行う。設定と結果の形式は `references/audit.md`、作業ディレクトリは `.context/<YYYY-MM-DD>-audit/`（以下 `$D`）。
+
+1. **設定**: 対象リポジトリと profile の対応、成果物を置く Drive フォルダの名前を `$D/audit-config.json` に書く。対応は作業ルートの `AGENTS.md` のアカウント境界の表から写す（script には埋め込んでいない）
+2. **リンク抽出と生存確認**: `scripts/audit_links.py --config $D/audit-config.json --out $D/20-link-check.json`。件数だけ先に見るなら `--extract-only`
+3. **他 profile での再確認**: `scripts/audit_links_recheck.py --in $D/20-link-check.json --out $D/21-link-recheck.json`。届かなかった ID を他組織の profile で読み直し、別組織の Drive にあるだけのリンクを切り分ける
+4. **Drive 一覧との突き合わせ**: repo ごとに `scripts/deliverable_inventory.py --root <repo> --out $D/inv/<repo>.json`、profile ごとに `scripts/drive_index.py` と `scripts/drive_folders.py`（共有ドライブは `--drive-id`）を取り、`scripts/audit_crosscheck.py --config $D/audit-config.json --dir $D --out $D/30-crosscheck.json` を実行する。成果物ごとの「Drive にあり索引にもある / Drive にあるが索引に無い / Drive に無い」、成果物フォルダにあって索引に無いファイル、版が並ぶファイル群が出る
+5. **結果の読み方**（状態と分類の一覧は `references/audit.md`）
+   - 404（`not_found_or_no_access`）を削除と断定しない。Drive は「削除済み」と「このアカウントから見えない」を同じ 404 で返すので、「届かない」と報告し、書かれている場所の文脈（他メンバーのリンク、会議の自動メモなど）を添える
+   - 別組織の Drive にあるリンク（`other_profile`）は、索引や本文にその旨の明記があるかを見る。明記があれば問題なし、無ければ置き場の誤りか注記漏れとして報告する
+   - `error` が残ったらやり直してから読む。`skipped` に載った repo / profile は入力が足りず判定していないので、「Drive に無い」と読まない
+   - 「索引に無い」はファイルそのものへのリンクの有無で決まる。フォルダのリンクだけを載せる領域や文章での言及は拾えないので、索引を開いて確かめてから漏れと判断する
+
 ## してはいけないこと
 
 - 承認の前に Drive 書き込みをする、または 1 回の承認を列挙外の操作や次回作業へ広げる
@@ -62,7 +76,7 @@ description: Close out finished work and deliverables in one pass. Confirm targe
 
 ## Scripts
 
-すべて Python 標準ライブラリだけで動き、進捗と失敗を標準出力にログする。Drive 呼び出しは `gws-account` 経由で、失敗は 3 回まで待機付きで再試行し、最後のエラーを記録する。
+すべて Python 標準ライブラリだけで動き、進捗と失敗を標準出力にログする。Drive 呼び出しは `gws-account` 経由で、失敗は 3 回まで待機付きで再試行し、最後のエラーを記録する。棚卸しの生存確認だけは、404 / 403 を失敗ではなく答えとして記録し、再試行しない。
 
 | script | 用途 | 副作用 |
 |---|---|---|
@@ -72,3 +86,7 @@ description: Close out finished work and deliverables in one pass. Confirm targe
 | `scripts/drive_upload.py` | 計画に沿ったアップロード、`--dry-run`、`--links` | 承認後のみフォルダ作成・アップロード |
 | `scripts/gslides_convert.py` | 編集可能な PPTX を Google スライドに変換して保存（`--folder-id` で新規、`--file-id` で同じリンクのまま入れ替え、`--dry-run`） | 承認後のみ作成・入れ替え。同名があれば作らず exit 3。共有設定は変えない |
 | `scripts/check_links.py` | 索引追記の検査 | なし |
+| `scripts/audit_links.py` | 棚卸し: 文書中の Drive リンクの抽出と生存確認（`--extract-only` で抽出だけ） | なし |
+| `scripts/audit_links_recheck.py` | 棚卸し: 届かなかった ID を他 profile で再確認 | なし |
+| `scripts/drive_folders.py` | 棚卸し: フォルダ一覧（ファイルの path の復元用） | なし |
+| `scripts/audit_crosscheck.py` | 棚卸し: 成果物 × Drive 一覧 × 索引のリンクの突き合わせ（ローカルのファイルだけを読む） | なし |
