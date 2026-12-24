@@ -4,7 +4,9 @@ date: 2026-12-24
 worked_at: 2026-12-24 JST
 agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 status: accepted
-related_adr: ["0048", "0069", "0072"]
+related_adr: ["0048", "0069", "0072", "0073"]
+updated_at: 2026-12-24
+updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 ---
 
 # ADR 0089: deliverable-closeout に成果物のリンク・索引の棚卸し（読み取り専用）を足す
@@ -63,3 +65,10 @@ related_adr: ["0048", "0069", "0072"]
   - ローカルの成果物は `.context/` の外に 0 本。分類の経路を確かめるために `--include-context` を付けた 141 本では、Drive にあり索引にもある 6、Drive にあるが索引に無い 125、Drive に無い 10。
 - 偽の `gws-account` を PATH に置いて、500 と rate limit（3 回再試行して `error`、exit 1）、403（再試行なし）、認証の不備（preflight で exit 2）、別の profile で読める ID（`other_profile`）、ゴミ箱（`trashed`）、入力不足（`skipped`）を確かめた。
 - `scripts/skill-quick-validate skills/deliverable-closeout`、`scripts/docs-link-check`、`scripts/adr-number-check --staged` が通る。
+
+## 追記（2026-12-24、配備で見つかった不具合）
+
+- 初回の配備で、`gh skill install` が `deliverable-closeout` の frontmatter を不正な YAML として拒否した（`mapping values are not allowed in this context`）。説明文を 500 字に収めるために書き直したとき、引用符なしの値に「`in one pass: commit ...`」とコロン＋空白を入れたのが原因である。`scripts/skill-quick-validate` は 1 つ目のコロンで分けるだけなので、これを通していた。
+- `scripts/deploy-skills` は入れ直す前に配備先のディレクトリを消す。そのため install が失敗した skill は、直して再配備するまで配備先から消える。今回も `deliverable-closeout` が Claude Code と Codex の配備先から一時的に消えた。
+- 対処: 説明文からコロン＋空白を除いた。`scripts/skill-quick-validate` に、引用符なしの値に `: ` を含む frontmatter をエラーにする検査を足した（壊れた版を拒否し、既存の 22 skill は通ることを確認）。
+- 残した課題: `scripts/deploy-skills` が install の失敗時に旧コピーを残さない点は変えていない。

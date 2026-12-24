@@ -84,6 +84,13 @@ def parse_frontmatter(skill_md: Path) -> tuple[dict[str, str], list[str], str | 
             continue
         if value.startswith(('"', "'")) and value.endswith(('"', "'")) and len(value) >= 2:
             value = value[1:-1]
+        elif ": " in value:
+            # A plain YAML scalar cannot contain ": "; `gh skill install` rejects the file
+            # ("mapping values are not allowed in this context") after deploy-skills removed the old copy.
+            return frontmatter, warnings, (
+                f"frontmatter '{key}' is an unquoted value containing ': ' (invalid YAML, "
+                "gh skill install fails). Reword it or quote the value"
+            )
         frontmatter[key] = value
         idx += 1
 
