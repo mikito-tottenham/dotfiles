@@ -134,4 +134,3 @@ skill-manager の `doctor` に `claude_settings` の検査を足した。イン�
 
 - 試験が確かめるのは `claude_settings` の検査だけである。doctor のほかの検査（plugin、配備の同期など）は、fixture が空なので中身を確かめていない
 - 試験は手で実行する。CI や commit の hook では動かしていない
-- `doctor_data.py` を変えたら試験を通す決まりは、`AGENTS.md` には入っていない。この作業での `AGENTS.md` の編集は auto mode に止められ、足すかどうかはユーザーの判断に残した
