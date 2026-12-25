@@ -9,6 +9,8 @@
 # 確かめること (経緯は ADR-0073 の 2026-12-24 / 2026-12-25 の追記):
 #   入れ替え    install が失敗・中断しても旧コピーが配備先に残る。成功時は正本に無いファイルが消える
 #   third-party 取得は skill 1 本につき 1 回で、Codex 用は取得したばかりのコピーの複製
+#   書きかけ    旧コピーが無い配備先への install が失敗・中断したら書きかけを残さない (pin の入った
+#               書きかけを、次の実行が pin 一致で飛ばさない)。pin が一致する配備コピーは取得しない
 #   撤去        撤去済みの宣言が無い manifest でも黙って終わらない
 #
 # 使い方:
@@ -118,7 +120,9 @@ start_suite() { # $1 = 一時ディレクトリの名前
   # --pin (third-party の取得) は本物へ渡さず、成功か失敗をまねる。
   # FAKE_GH_MODE: 未設定 = まねた成功 / pin-fail = API 上限で取得失敗 / pin-neterr = 通信の失敗 /
   #   pin-unreadable = 成功するが読めないファイルを含む (複製を失敗させる) / hang = 途中で止まる /
-  #   undeletable = 消せない書きかけを残して失敗
+  #   pin-hang = third-party の取得の途中で止まる / undeletable = 消せない書きかけを残して失敗
+  # 本物の gh は取得できたファイルから順に書き、SKILL.md には取得の途中でも pin を入れる (gh 2.103.3 の
+  # internal/skills/installer/installer.go)。--pin の失敗・中断は、pin の入った SKILL.md を残してまねる
   # --pin の呼び出しは $HOME/gh-pin-calls.log に "<agent> <skill>" で記録する (取得の回数を数える)
   cat >"$H/.local/bin/gh" <<'FAKE'
 #!/bin/bash
@@ -143,6 +147,7 @@ if [[ " $* " == *" --pin "* ]]; then
   for a in "$@"; do [ "$prev" = "--pin" ] && sha="$a"; prev="$a"; done
   echo "$agent $name" >>"$HOME/gh-pin-calls.log"
   mkdir -p "$base/$name"
+  printf -- '---\nname: %s\ndescription: fake third-party skill for tests\nmetadata:\n  github-pinned: %s\n---\n\n# %s\n' "$name" "$sha" "$name" >"$base/$name/SKILL.md"
   case "${FAKE_GH_MODE:-}" in
     pin-fail)
       echo partial >"$base/$name/PARTIAL"
@@ -152,8 +157,9 @@ if [[ " $* " == *" --pin "* ]]; then
       echo partial >"$base/$name/PARTIAL"
       echo "dial tcp: lookup api.github.com: no such host (simulated)" >&2
       exit 1 ;;
+    pin-hang)
+      sleep 30; exit 0 ;;
   esac
-  printf -- '---\nname: %s\ndescription: fake third-party skill for tests\nmetadata:\n  github-pinned: %s\n---\n\n# %s\n' "$name" "$sha" "$name" >"$base/$name/SKILL.md"
   echo body >"$base/$name/body.txt"
   if [ "${FAKE_GH_MODE:-}" = pin-unreadable ]; then echo x >"$base/$name/unreadable.txt"; chmod 000 "$base/$name/unreadable.txt"; fi
   exit 0
@@ -339,6 +345,99 @@ interrupt_test() { # $1 = signal (プロセスグループ宛。INT は Ctrl-C �
   check_not "T6-$sig 偽の gh の sleep が残っていない" pgrep -g "$pid"
 }
 
+# ---- 旧コピーが無い配備先への install (書きかけを残さない) ---------------------------------
+interrupt_fresh_test() { # $1 = signal: 旧コピーが無い third-party の取得の途中で止める
+  local sig="$1" pid waited=0
+  log "P2-$sig 旧コピーが無い取得の途中で SIG$sig を受けたら書きかけを消す"
+  HOME="$H" DEPLOY_SKILLS_SOURCE="$SRC" FAKE_GH_MODE=pin-hang \
+    perl -e 'setpgrp(0,0); $SIG{INT}="DEFAULT"; exec @ARGV' "$BASH_BIN" "$SCRIPT" >"$W/p2-$sig.log" 2>&1 &
+  pid=$!
+  until [ -e "$H/.claude/skills/$PIN_NAME/SKILL.md" ] || [ "$waited" -ge 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+  check "P2-$sig 準備: 取得の途中で止まっている (pin の入った SKILL.md がある)" grep -q "github-pinned: $PIN_SHA" "$H/.claude/skills/$PIN_NAME/SKILL.md"
+  kill "-$sig" -- "-$pid"
+  wait "$pid"; RC=$?
+  check "P2-$sig 0 以外で終わる" test "$RC" != 0
+  check_not "P2-$sig 書きかけが配備先に残っていない" test -e "$H/.claude/skills/$PIN_NAME"
+  check "P2-$sig 「中断されたため書きかけを配備先から消した」と出る" grep -q '中断されたため書きかけを配備先から消した' "$W/p2-$sig.log"
+  check_not "P2-$sig 偽の gh の sleep が残っていない" pgrep -g "$pid"
+}
+suite_fresh() {
+  start_suite fresh
+  make_skill alpha
+  write_lists alpha
+  write_manifest table alpha
+  local d
+
+  if [ "$CAN_DENY" = true ]; then
+    log "P0 書きかけを消せないときは場所を知らせる (旧コピーなし)"
+    FAKE_GH_MODE=undeletable FAKE_GH_TARGET=alpha deploy p0
+    check "P0 rc=1" test "$RC" = 1
+    check "P0 「書きかけを消せなかった。手動で消すこと」と出る" grep -q "alpha: gh skill install 失敗: .*書きかけを消せなかった。手動で消すこと: $H/.claude/skills/alpha)" "$W/p0.log"
+    check "P0 一時ディレクトリが作られていない" no_swap_left
+    chmod -R u+w "$H/.claude/skills/alpha"; rm -rf "$H/.claude/skills/alpha"
+    rm -rf "$H/.claude/skills/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"  # 以降は third-party が未配備の状態から始める
+  else
+    skipped "P0 書きかけを消せない場合 (root では消せないディレクトリを作れない)"
+  fi
+
+  log "P1 旧コピーが無い状態で取得が途中で失敗したら、書きかけを残さない"
+  reset_calls
+  FAKE_GH_MODE=pin-fail deploy p1
+  check "P1 rc=1" test "$RC" = 1
+  check "P1 失敗 2 件" grep -q 'failed 2$' "$W/p1.log"
+  check_not "P1 書きかけが残っていない (claude)" test -e "$H/.claude/skills/$PIN_NAME"
+  check_not "P1 書きかけが残っていない (agents)" test -e "$H/.agents/skills/$PIN_NAME"
+  check "P1 失敗の行に「書きかけを配備先から消した」と API 上限の対処が出る (2 行)" test "$(grep -c 'WARN: \[third-party.*(書きかけを配備先から消した) (GitHub API の上限。' "$W/p1.log")" = 2
+  check "P1 ほかの skill は入っている" test -f "$H/.claude/skills/alpha/SKILL.md"
+  check "P1 一時ディレクトリが残っていない" no_swap_left
+
+  interrupt_fresh_test TERM
+  interrupt_fresh_test INT
+
+  log "P3 失敗の次の実行は取得し直す (pin の入った書きかけを飛ばさない)"
+  reset_calls
+  deploy p3
+  check "P3 rc=0" test "$RC" = 0
+  check "P3 取得は 1 回 (claude-code 用)" test "$(pin_calls)" = "claude-code $PIN_NAME,"
+  check_not "P3 skip とは出ない" grep -q "skip .* $PIN_NAME" "$W/p3.log"
+  for d in .claude .agents; do
+    check "P3 中身が揃っている ($d)" test -f "$H/$d/skills/$PIN_NAME/body.txt"
+    check "P3 pin が入っている ($d)" grep -q "github-pinned: $PIN_SHA" "$H/$d/skills/$PIN_NAME/SKILL.md"
+  done
+
+  log "P4 pin が一致する配備コピーは取得しない (どれをなぜ飛ばしたかを出す)"
+  snapshot
+  reset_calls
+  deploy p4
+  check "P4 rc=0" test "$RC" = 0
+  check "P4 gh で取得していない" test -z "$(pin_calls)"
+  check "P4 飛ばした skill と理由が出る (claude-code)" grep -q "skip claude-code $PIN_NAME (pinned ${PIN_SHA:0:7})" "$W/p4.log"
+  check "P4 飛ばした skill と理由が出る (codex)" grep -q "skip codex $PIN_NAME (pinned ${PIN_SHA:0:7})" "$W/p4.log"
+  check "P4 skipped 2 / failed 0 で終わる" grep -q 'installed 2 / retired 0 / skipped 2 / failed 0' "$W/p4.log"
+  check "P4 third-party の配備コピーは変わっていない (claude)" diff -r "$W/snap/claude/$PIN_NAME" "$H/.claude/skills/$PIN_NAME"
+  check "P4 third-party の配備コピーは変わっていない (agents)" diff -r "$W/snap/agents/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+
+  if [ "$CAN_DENY" = true ]; then
+    log "P5 旧コピーが無い状態で複製が失敗したら、書きかけを残さない"
+    rm -rf "$H/.claude/skills/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+    reset_calls
+    FAKE_GH_MODE=pin-unreadable deploy p5
+    check "P5 rc=1" test "$RC" = 1
+    check "P5 失敗 1 件" grep -q 'failed 1$' "$W/p5.log"
+    check "P5 claude-code 用は入っている" test -f "$H/.claude/skills/$PIN_NAME/body.txt"
+    check_not "P5 codex 用の書きかけが残っていない" test -e "$H/.agents/skills/$PIN_NAME"
+    check "P5 失敗の行に複製の失敗と書きかけの削除が出る" grep -q "codex $PIN_NAME: 取得したコピーの複製 失敗: .*(書きかけを配備先から消した)" "$W/p5.log"
+    chmod 644 "$H/.claude/skills/$PIN_NAME/unreadable.txt"; rm -f "$H/.claude/skills/$PIN_NAME/unreadable.txt"
+    reset_calls
+    deploy p5-recover
+    check "P5 読めないファイルを消すと入る (rc=0)" test "$RC" = 0
+    check "P5 回復では codex 用を取得する" test "$(pin_calls)" = "codex $PIN_NAME,"
+    check "P5 回復後は中身が揃っている (agents)" test -f "$H/.agents/skills/$PIN_NAME/body.txt"
+  else
+    skipped "P5 旧コピーが無い状態での複製の失敗 (root では読めないファイルを作れない)"
+  fi
+}
+
 # ---- 撤去済みの宣言の読み取り ------------------------------------------------------------
 plant() { # $1 = .claude | .agents, $2 = name: local-path の無い skill を配備先に置く
   mkdir -p "$H/$1/skills/$2"
@@ -415,6 +514,7 @@ for BASH_BIN in "${bashes[@]}"; do
   [ -x "$BASH_BIN" ] || die "bash を実行できない: $BASH_BIN"
   log "[$n/${#bashes[@]}] bash $(bash_version "$BASH_BIN") ($BASH_BIN)"
   suite_swap
+  suite_fresh
   suite_retired
   log "[$n/${#bashes[@]}] bash $(bash_version "$BASH_BIN"): PASS $pass / FAIL $fail / SKIP $skip ($(( $(date +%s) - t1 ))s)"
   total_fail=$((total_fail + fail))

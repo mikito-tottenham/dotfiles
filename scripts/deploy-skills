@@ -15,15 +15,19 @@
 #      (<配備先>.deploy-swap.XXXXXX) へ mv してから
 #      `gh skill install . <skill> --from-local --agent <agent> --scope user -f` を source root で実行する
 #      (-f だけでは正本から消えたファイルが配備先に残る。2026-10-23 実測)。install が成功したら
-#      どかした旧コピーを消し、失敗したら配備先へ戻す (失敗した skill を配備先から消さない)。Codex は
+#      どかした旧コピーを消し、失敗したら配備先へ戻す (失敗した skill を配備先から消さない)。旧コピーが
+#      無い配備先への install が失敗・中断したら、install が残した書きかけを消す。Codex は
 #      ~/.agents/skills に入る。Codex は ~/.codex/skills も読むため、同じ skill をそこへ置くと一覧に
 #      二重に出る。旧版が作ったコピーは 5 で退避する (ADR-0087)。
 #   4. third-party: skill-lists.sh の pin (commit SHA) どおり
 #      `gh skill install <owner/repo> <path> --pin <sha> --agent <agent> --scope user -f` で入れる。
-#      配備コピーの metadata.github-pinned が同じ SHA なら skip する。入れ替えは 3 と同じ
-#      (失敗時は旧コピーを戻す)。取得は skill 1 本につき 1 回にする: Claude Code 用に取得したら、
-#      Codex 用はその取得したばかりのコピーを複製する (取得 1 回で GitHub API を数十回呼び、
-#      認証なしの上限は 60 回/時。agent ごとに取得すると現在の 2 本で 92 回になる。2026-12-25 実測)。
+#      配備コピーの metadata.github-pinned が同じ SHA なら skip し、GitHub へ接続しない (どれを
+#      飛ばしたかはログに出る)。入れ替えは 3 と同じ (失敗時は旧コピーを戻し、旧コピーが無ければ
+#      書きかけを消す。gh は取得できたファイルから順に書き、SKILL.md には途中でも pin を入れるので、
+#      書きかけを残すと次の実行が pin 一致で skip する)。取得は skill 1 本につき 1 回にする:
+#      Claude Code 用に取得したら、Codex 用はその取得したばかりのコピーを複製する (取得 1 回で
+#      GitHub API を数十回呼び、認証なしの上限は 60 回/時。agent ごとに取得すると現在の 2 本で
+#      92 回になる。2026-12-25 実測)。
 #   5. 二重配備の解消: ~/.agents/skills に有効な配備がある skill だけ、~/.codex/skills の同名コピーを
 #      2 と同じ退避先へ mv する。Codex 同梱 (.system / hatch-pet 等) は触らない。
 #
@@ -247,8 +251,12 @@ copy_install() { # $1=複製元 (この実行で取得したばかりの配備�
 # install の前にどかす。消さずに skills/ の隣の一時ディレクトリへ mv し、install が成功したら消し、失敗したら
 # 配備先へ戻す (2026-12-24 まで rm -rf してから install していて、install が失敗した skill は配備先から
 # 消えていた)。一時ディレクトリを skills/ の外に置くのは、どかしたコピーを skill として読ませないため。
+# 旧コピーが無い配備先への install が失敗・中断したときは、install が残した書きかけを消す。gh は取得できた
+# ファイルから順に書き、SKILL.md には取得の途中でも metadata.github-pinned を入れる (gh 2.103.3 の
+# installer.go)。書きかけを残すと、次の実行が pin 一致で skip し、欠けたコピーが配備されたままになる。
 SWAP_BAK=""     # どかした旧コピー (入れ替えの途中だけ非空)
 SWAP_DEST=""    # その戻し先
+SWAP_NEW=""     # 旧コピーが無い配備先 (install の途中だけ非空。失敗・中断したら書きかけを消す)
 INSTALL_ERR=""  # swap_install が失敗した理由
 swap_restore() { # どかした旧コピーを配備先へ戻す (install が残した書きかけは消す)。戻せなければ 1
   local bak="$SWAP_BAK"
@@ -257,6 +265,11 @@ swap_restore() { # どかした旧コピーを配備先へ戻す (install が残
   mv "$bak" "$SWAP_DEST" || return 1
   SWAP_BAK=""
   rmdir "${bak%/*}" 2>/dev/null || true
+}
+swap_discard() { # 旧コピーが無い配備先に install が残した書きかけを消す。消せなければ 1
+  local new="$SWAP_NEW"
+  SWAP_NEW=""
+  rm -rf "${new:?}"
 }
 swap_install() { # $1=dest $2=name $3=gh_install | copy_install, 以降 = その引数。失敗時は理由を INSTALL_ERR に残す
   local dest="$1" name="$2" how="$3" tmp="" what="gh skill install"; shift 3
@@ -277,9 +290,11 @@ swap_install() { # $1=dest $2=name $3=gh_install | copy_install, 以降 = その
       fi
       SWAP_DEST="$dest/$name"; SWAP_BAK="$tmp/$name"
     fi
+  elif [ "$DRY_RUN" != true ] && [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ]; then
+    SWAP_NEW="$dest/$name"  # 何も無い場所へ入れる。ディレクトリ以外の何かがある場合は、失敗しても消さない
   fi
   if "$how" "$@"; then
-    SWAP_BAK=""  # 削除より先に空にする (削除の途中で止められても、消しかけの旧コピーを戻さない)
+    SWAP_BAK=""; SWAP_NEW=""  # 削除より先に空にする (削除の途中で止められても、消しかけの旧コピーを戻さない)
     if [ -n "$tmp" ]; then rm -rf "$tmp" || warn "一時ディレクトリを消せなかった: $tmp"; fi
     return 0
   fi
@@ -291,10 +306,26 @@ swap_install() { # $1=dest $2=name $3=gh_install | copy_install, 以降 = その
       SWAP_BAK=""
       INSTALL_ERR+=" (旧コピーを戻せなかった。手動で戻すこと: $tmp/$name -> $dest/$name)"
     fi
+  elif [ -n "$SWAP_NEW" ]; then
+    if [ ! -e "$SWAP_NEW" ] && [ ! -L "$SWAP_NEW" ]; then
+      SWAP_NEW=""  # install は何も書いていない
+    elif swap_discard; then
+      INSTALL_ERR+=" (書きかけを配備先から消した)"
+    else
+      INSTALL_ERR+=" (書きかけを消せなかった。手動で消すこと: $dest/$name)"
+    fi
   fi
   return 1
 }
-on_exit() { # 入れ替えの途中で止められたとき (Ctrl-C、kill) も旧コピーを戻す
+on_exit() { # 入れ替えの途中で止められたとき (Ctrl-C、kill) も旧コピーを戻す。旧コピーが無ければ書きかけを消す
+  local new="$SWAP_NEW"
+  if [ -n "$new" ] && { [ -e "$new" ] || [ -L "$new" ]; }; then
+    if swap_discard; then
+      warn "中断されたため書きかけを配備先から消した: $new"
+    else
+      warn "中断され、書きかけを消せなかった。手動で消すこと: $new"
+    fi
+  fi
   [ -n "$SWAP_BAK" ] || return 0
   local bak="$SWAP_BAK"
   if swap_restore; then

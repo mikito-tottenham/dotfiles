@@ -169,8 +169,10 @@ gh skill install RobTar97/japanese-writing-skills skills/japanese-business-writi
 ```
 
 > 上の 4 行を認証なしで続けて実行すると、GitHub API の上限（60 回/時）に当たる（上限の対象は 1 行あたり 33 回または 13 回、合計 92 回。2026-12-25 実測）。手動で実行するときは `ghrun gh skill install ...` と token を付けること。`scripts/deploy-skills` は skill 1 本につき 1 回だけ取得し、Codex 用は取得したコピーを複製する（合計 46 回。ADR-0073 の 2026-12-25 その 2 の追記）。
+>
+> `gh skill install --pin` は取得できたファイルから順に配備先へ書き、`SKILL.md` には取得の途中でも pin を入れる。途中で失敗・中断すると、pin の入った書きかけが配備先に残り、`scripts/deploy-skills` はそれを pin 一致として skip する。手動の install が途中で失敗したときは、`<配備先>/<skill>` を消してからやり直すこと。`scripts/deploy-skills` 自身の install が失敗・中断したときは、script が旧コピーを戻すか、旧コピーが無ければ書きかけを消す（ADR-0073 の 2026-12-25 その 4 の追記）。
 
-pin を上げるとき、skill を追加・削除するときは、この節と `scripts/skill-lists.sh` の `third_party_pins` を同時に更新する（`scripts/deploy-skills` の preflight が一致を検査する。`bootstrap-web` / `verify-cloud-parity` は `skill-lists.sh` を読むので個別更新は不要）。`scripts/deploy-skills` は配備コピーの `metadata.github-pinned` が同じ SHA なら skip し、違えば `rm -rf` してから上記と同じ `gh skill install --pin` を実行する（公開 repo の匿名取得で、GitHub 認証は不要）。
+pin を上げるとき、skill を追加・削除するときは、この節と `scripts/skill-lists.sh` の `third_party_pins` を同時に更新する（`scripts/deploy-skills` の preflight が一致を検査する。`bootstrap-web` / `verify-cloud-parity` は `skill-lists.sh` を読むので個別更新は不要）。`scripts/deploy-skills` は配備コピーの `metadata.github-pinned` が同じ SHA なら skip し（GitHub へ接続しない）、違えば旧コピーを一時ディレクトリへどかしてから上記と同じ `gh skill install --pin` を実行する（公開 repo の匿名取得で、GitHub 認証は不要）。
 
 ### `gws-*`（撤去済み）
 
