@@ -154,6 +154,17 @@ Check:
 Detection-first only.
 Do not rewrite state unless the user asks.
 
+The plugin and collision checks follow what each host actually reads, so a healthy install is not reported as broken:
+
+- `codex_plugins`: a cached Codex plugin is a `~/.codex/plugins/cache/<marketplace>/<plugin>/<revision>/` directory that holds `.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`, or `.cursor-plugin/plugin.json` (Codex keeps the Claude Code manifest when it installs a plugin from a Claude Code marketplace). `skills` in the manifest is one path or a list of paths, and every listed path must exist
+  - `CODEX_PLUGIN_CACHE_MISSING` / `CODEX_PLUGIN_UNKNOWN` (fail): enabled in `config.toml`, but no cached revision carries a manifest
+  - `CODEX_PLUGIN_SKILLS_MISSING` / `CODEX_PLUGIN_APPS_MISSING` / `CODEX_PLUGIN_MCP_SERVERS_MISSING` (fail): the manifest declares a path that does not exist; the reported path is the missing one
+  - `CODEX_PLUGIN_REMOTE_INSTALLED` (pass): not listed in `config.toml` or a configured marketplace, but Codex's own `.codex-remote-plugin-install.json` marker sits beside the revision directory (an install from Codex's remote catalog)
+  - `CODEX_PLUGIN_CACHE_UNTRACKED` (warn): cached with none of the above, so nothing records where it came from
+- `marketplace_plugins` (Claude Code): `PLUGIN_INSTALL_PATH_MISSING` (fail) means `installed_plugins.json` points at a cache directory that does not exist. The remedy is a reinstall by the user (`claude plugin uninstall <plugin>@<marketplace>`, then `claude plugin install <plugin>@<marketplace>`), never an edit of the JSON. A marketplace entry without `skills` passes, because Claude Code scans the plugin's default `skills/` directory
+- `skill_collisions`: a collision needs two sources in the same host's catalog. A Claude Code plugin skill and a Codex plugin or `.system` skill never collide with each other; user and project skills count for both hosts. Skills that a plugin ships only through its default `skills/` directory (no `skills` declaration) are not part of this inventory
+- `project_skill_format`: `OPENAI_YAML_NOT_VALIDATED` is an informational pass; doctor has no validator for `agents/openai.yaml`
+
 Script-backed checks (`scripts/executable_doctor.sh`) also emit a `source_drift` category for first-party installs:
 - `SOURCE_PATH_OK`: installed `metadata.local-path` equals `<chezmoi source-path>/skills/<name>`
 - `SOURCE_PATH_STALE` (warn): `metadata.local-path` exists but lies outside the publisher source returned by `chezmoi source-path` (for example a second clone under `~/.local/share/chezmoi`); the fix is to reinstall from the publisher source root with `gh skill install . <name> --from-local --agent <agent> --scope user --force`

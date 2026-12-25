@@ -224,19 +224,74 @@ def load_codex_enabled_plugins(codex_home: Path, add_error: ErrorSink) -> dict[s
     return enabled
 
 
+# Manifest locations Codex accepts inside a cached plugin, listed as they appear in the
+# Codex 0.167.0 binary. A plugin that Codex installs from a Claude Code marketplace can
+# keep its `.claude-plugin/plugin.json` and have no `.codex-plugin` one.
+CODEX_PLUGIN_MANIFESTS = (
+    ".codex-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+)
+# Written by Codex next to the revision directory of a plugin it installed from its remote
+# catalog (`openai-curated-remote`). Such a plugin has no entry in config.toml.
+CODEX_REMOTE_INSTALL_MARKER = ".codex-remote-plugin-install.json"
+
+
+def resolve_declared_paths(base_dir: Path, value: Any) -> list[str]:
+    """Resolve a manifest field declared as one path or a list of paths.
+
+    Anything else (an inline object such as `mcpServers: {...}`, or an absent field) declares no path.
+    """
+    refs = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    paths: list[str] = []
+    for ref in refs:
+        resolved = resolve_relative_ref(base_dir, ref) if isinstance(ref, str) else None
+        if resolved is not None:
+            paths.append(str(resolved))
+    return paths
+
+
+def declared_skill_files(skills_paths: list[str]) -> list[Path]:
+    """SKILL.md files behind declared skills paths: each path is one skill folder or a folder of skill folders."""
+    files: list[Path] = []
+    for path_str in skills_paths:
+        path = Path(path_str)
+        direct = path / "SKILL.md"
+        if direct.is_file():
+            files.append(direct)
+        else:
+            files.extend(sorted(path.glob("*/SKILL.md")))
+    return files
+
+
+def find_remote_install_marker(plugin_dir: Path, add_error: ErrorSink) -> Path | None:
+    marker_path = plugin_dir / CODEX_REMOTE_INSTALL_MARKER
+    marker = load_optional_json(marker_path, add_error)
+    if isinstance(marker, dict) and str(marker.get("remote_plugin_id") or "").strip():
+        return marker_path
+    return None
+
+
 def load_codex_cached_plugins(codex_home: Path, add_error: ErrorSink) -> dict[str, dict[str, Any]]:
     cache_root = codex_home / "plugins" / "cache"
     cached: dict[str, dict[str, Any]] = {}
     if not cache_root.exists():
         return cached
 
-    for plugin_json in sorted(cache_root.glob("*/*/*/.codex-plugin/plugin.json")):
-        try:
-            marketplace_name, plugin_name, revision = plugin_json.relative_to(cache_root).parts[:3]
-        except ValueError:
+    for plugin_root in sorted(path for path in cache_root.glob("*/*/*") if path.is_dir()):
+        plugin_json = next(
+            (plugin_root / rel for rel in CODEX_PLUGIN_MANIFESTS if (plugin_root / rel).is_file()),
+            None,
+        )
+        if plugin_json is None:
             continue
+        marketplace_name, plugin_name, revision = plugin_root.relative_to(cache_root).parts[:3]
         manifest = load_optional_json(plugin_json, add_error)
-        plugin_root = plugin_json.parent.parent
+        declared = manifest if isinstance(manifest, dict) else {}
+        skills_paths = resolve_declared_paths(plugin_root, declared.get("skills"))
+        apps_paths = resolve_declared_paths(plugin_root, declared.get("apps"))
+        mcp_servers_paths = resolve_declared_paths(plugin_root, declared.get("mcpServers"))
+        remote_install_marker = find_remote_install_marker(plugin_root.parent, add_error)
         plugin_key = f"{plugin_name}@{marketplace_name}"
         cached[plugin_key] = {
             "plugin_key": plugin_key,
@@ -246,9 +301,12 @@ def load_codex_cached_plugins(codex_home: Path, add_error: ErrorSink) -> dict[st
             "cache_path": str(plugin_root),
             "plugin_json_path": str(plugin_json),
             "plugin_manifest": manifest if isinstance(manifest, dict) else None,
-            "skills_path": str(resolve_relative_ref(plugin_root, str(manifest.get("skills", "")))) if isinstance(manifest, dict) and manifest.get("skills") else None,
-            "apps_path": str(resolve_relative_ref(plugin_root, str(manifest.get("apps", "")))) if isinstance(manifest, dict) and manifest.get("apps") else None,
-            "mcp_servers_path": str(resolve_relative_ref(plugin_root, str(manifest.get("mcpServers", "")))) if isinstance(manifest, dict) and manifest.get("mcpServers") else None,
+            # `skills` is one path (Codex's own plugins) or a list of paths (Claude Code marketplace entries).
+            "skills_path": skills_paths[0] if isinstance(declared.get("skills"), str) and skills_paths else None,
+            "skills_paths": skills_paths,
+            "apps_path": apps_paths[0] if apps_paths else None,
+            "mcp_servers_path": mcp_servers_paths[0] if mcp_servers_paths else None,
+            "remote_install_marker": str(remote_install_marker) if remote_install_marker else None,
         }
     return cached
 
@@ -268,6 +326,32 @@ def build_skill_identity(
     return "::".join([source_type, scope, source_id, bare_name, format_name])
 
 
+# Which host's skill catalog a source can show up in. User and project skills are deployed
+# to both hosts; a plugin skill exists only in the host whose plugin system installed it, so
+# a Claude Code plugin skill and a Codex plugin or `.system` skill never share a catalog.
+SKILL_HOSTS = ("claude", "codex")
+SOURCE_HOSTS = {
+    "plugin": ("claude",),
+    "codex_plugin": ("codex",),
+    "codex_system": ("codex",),
+}
+
+
+def members_sharing_a_host(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the members that meet at least one other member in the same host's catalog."""
+    colliding: list[dict[str, Any]] = []
+    for member in members:
+        hosts = SOURCE_HOSTS.get(str(member.get("source_type")), SKILL_HOSTS)
+        for other in members:
+            if other is member:
+                continue
+            other_hosts = SOURCE_HOSTS.get(str(other.get("source_type")), SKILL_HOSTS)
+            if set(hosts) & set(other_hosts):
+                colliding.append(member)
+                break
+    return colliding
+
+
 def detect_source_collisions(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     buckets: dict[str, dict[str, dict[str, Any]]] = {}
     for entry in entries:
@@ -279,7 +363,7 @@ def detect_source_collisions(entries: list[dict[str, Any]]) -> list[dict[str, An
 
     collisions: list[dict[str, Any]] = []
     for bare_name in sorted(buckets):
-        members = list(buckets[bare_name].values())
+        members = members_sharing_a_host(list(buckets[bare_name].values()))
         if len(members) < 2:
             continue
         collision_type = (

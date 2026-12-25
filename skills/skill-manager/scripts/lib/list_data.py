@@ -12,6 +12,7 @@ from common import (
     build_skill_source_key,
     build_system_skills,
     compute_codex_status,
+    declared_skill_files,
     detect_source_collisions,
     load_codex_cached_plugins,
     load_codex_enabled_plugins,
@@ -224,14 +225,6 @@ def collect_marketplace_plugins() -> list[dict[str, Any]]:
             warnings: list[dict[str, str]] = []
             skills = plugin.get("skills")
             install_path = Path(install_info.get("installPath", "")) if install_info.get("installPath") else None
-            if is_installed and skills is None:
-                warnings.append(
-                    {
-                        "code": "PLUGIN_SKILLS_UNDEFINED",
-                        "path": str(manifest_path),
-                        "reason": f"skills is undefined for {plugin['name']}",
-                    }
-                )
             if is_installed and isinstance(skills, list) and install_path:
                 for skill_ref in skills:
                     skill_dir = install_path / str(skill_ref).lstrip("./")
@@ -264,15 +257,9 @@ def collect_marketplace_plugins() -> list[dict[str, Any]]:
 
 
 def collect_codex_plugin_skills(plugin_key: str, cached_entry: dict[str, Any]) -> list[dict[str, Any]]:
-    skills_path = cached_entry.get("skills_path")
-    if not skills_path:
-        return []
-    skills_dir = Path(skills_path)
-    if not skills_dir.exists():
-        return []
     entries: list[dict[str, Any]] = []
     plugin_name, _, _marketplace_name = plugin_key.partition("@")
-    for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+    for skill_md in declared_skill_files(cached_entry.get("skills_paths", [])):
         entry = normalize_skill_entry(
             path=skill_md,
             scope="global",
@@ -343,6 +330,7 @@ def collect_codex_plugins() -> list[dict[str, Any]]:
                 "cache_path": cached_entry.get("cache_path"),
                 "plugin_json_path": cached_entry.get("plugin_json_path"),
                 "skills_path": cached_entry.get("skills_path"),
+                "skills_paths": cached_entry.get("skills_paths", []),
                 "apps_path": cached_entry.get("apps_path"),
                 "mcp_servers_path": cached_entry.get("mcp_servers_path"),
                 "skills": collect_codex_plugin_skills(plugin_key, cached_entry),

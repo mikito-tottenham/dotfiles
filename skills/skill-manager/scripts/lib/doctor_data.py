@@ -19,6 +19,7 @@ from common import (
     build_skill_source_key,
     build_system_skills,
     compute_codex_status,
+    declared_skill_files,
     detect_source_collisions,
     load_codex_cached_plugins,
     load_codex_enabled_plugins,
@@ -138,7 +139,8 @@ def check_marketplace_plugins() -> None:
             continue
         skills = plugin_def.get("skills")
         if skills is None:
-            add_check("marketplace_plugins", "warn", "PLUGIN_SKILLS_UNDEFINED", manifest_path, "skills array is undefined", subject, "global")
+            # `skills` is optional: Claude Code scans the plugin's default `skills/` directory, and a plugin may ship no skill at all.
+            add_check("marketplace_plugins", "pass", "PLUGIN_OK", install_path, "plugin installPath and manifest are healthy (no skills listed in the marketplace entry; the default skills/ directory applies)", subject, "global")
             continue
         missing_skill = False
         for skill_ref in skills:
@@ -189,8 +191,8 @@ def check_codex_plugins() -> None:
             add_check("codex_plugins", "fail", "CODEX_PLUGIN_MANIFEST_INVALID", cached_entry.get("plugin_json_path", ""), "plugin.json missing or invalid", plugin_key, "global")
             continue
 
-        declared_paths = [
-            ("skills", cached_entry.get("skills_path")),
+        declared_paths = [("skills", path_str) for path_str in cached_entry.get("skills_paths", [])]
+        declared_paths += [
             ("apps", cached_entry.get("apps_path")),
             ("mcp_servers", cached_entry.get("mcp_servers_path")),
         ]
@@ -210,6 +212,9 @@ def check_codex_plugins() -> None:
             add_check("codex_plugins", "pass", "CODEX_PLUGIN_ENABLED", plugin_path, "enabled Codex plugin cache is healthy", plugin_key, "global")
         elif marketplace_plugin is not None:
             add_check("codex_plugins", "pass", "CODEX_PLUGIN_CACHE_OK", plugin_path, "cached Codex plugin matches configured marketplace", plugin_key, "global")
+        elif cached_entry.get("remote_install_marker"):
+            # Installed by Codex from its remote catalog: tracked by the marker file, not by config.toml or a local marketplace.
+            add_check("codex_plugins", "pass", "CODEX_PLUGIN_REMOTE_INSTALLED", plugin_path, "cached Codex plugin carries Codex's remote install marker", plugin_key, "global")
         else:
             add_check("codex_plugins", "warn", "CODEX_PLUGIN_CACHE_UNTRACKED", plugin_path, "cached Codex plugin is not present in configured marketplace metadata", plugin_key, "global")
 
@@ -759,11 +764,8 @@ def collect_collision_entries() -> list[dict[str, Any]]:
             )
 
     for plugin_key, cached_entry in CODEX_CACHED_PLUGINS.items():
-        skills_path = cached_entry.get("skills_path")
-        if not skills_path:
-            continue
         plugin_name, _, _marketplace_name = plugin_key.partition("@")
-        for skill_md in sorted(Path(skills_path).glob("*/SKILL.md")):
+        for skill_md in declared_skill_files(cached_entry.get("skills_paths", [])):
             bare_name = load_bare_name(skill_md)
             entries.append(
                 make_collision_probe(
@@ -885,7 +887,8 @@ def check_project_skill_format() -> None:
             add_check("project_skill_format", "warn", "SKILL_MD_TOO_LONG", skill_md, "SKILL.md exceeds 500 lines", subject, "project")
         agent_yaml = skill_dir / "agents" / "openai.yaml"
         if agent_yaml.exists():
-            add_check("project_skill_format", "warn", "OPENAI_YAML_NOT_VALIDATED", agent_yaml, "agents/openai.yaml exists but is not auto-validated", subject, "project")
+            # Informational only: doctor has no validator for this file, so its presence is not a finding.
+            add_check("project_skill_format", "pass", "OPENAI_YAML_NOT_VALIDATED", agent_yaml, "agents/openai.yaml exists; doctor does not validate its content", subject, "project")
         frontmatter, warnings = parse_frontmatter(skill_md, add_error)
         if "compatibility" in frontmatter:
             add_check("project_skill_format", "fail", "COMPATIBILITY_UNSUPPORTED", skill_md, "compatibility is not allowed by the skill validator", subject, "project")
