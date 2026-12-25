@@ -80,6 +80,7 @@ skill-manager の `doctor` に `claude_settings` の検査を足した。イン�
 3. 検査そのものを確かめる。わざと壊した設定（`{"permissions": 5}`）を同じ CLI に読ませ、指摘されなければ pass にせず `SETTINGS_CHECK_UNVERIFIED`（warn）にする。`claude doctor` の出力の形が変わったときに、黙って pass し続けないためである。
 4. 配備済みのファイルに加えて、chezmoi が管理していて中身が違うときは、`chezmoi apply` が書く状態（`chezmoi cat`）も尋ねる。Agent は自分の settings.json を apply できないので、source を直した時点で読み込めることを確かめられるようにする。
 5. キーチェーンに触れさせない。必ず失敗する `security` の代役を `PATH` の先頭に置き、`HOME` は実際のホームのままにする。
+6. `dot_claude/settings.json` を変えたらコミット前にこの検査を通す決まりを、`AGENTS.md` の「リポジトリ管理ルール」に足した（同日、ユーザーの承認を得て追加）。
 
 ### 5 の経緯
 
@@ -89,7 +90,7 @@ skill-manager の `doctor` に `claude_settings` の検査を足した。イン�
 
 ### 実機への反映
 
-ユーザーが 12:15 に `chezmoi apply ~/.claude/settings.json` を実行した。その後の `doctor` は、2.1.311・2.1.355・2.1.358 の 3 つとも `SETTINGS_LOAD_OK` を返した。作業中のセッションでも、ユーザー設定の PreToolUse hook（`phase_artifact_hook.py` の警告）が出るようになった。
+ユーザーが 12:15 に、対象をこの 1 ファイルに限った `chezmoi apply` を実行した（別のセッションの報告では、上書きの確認が対話で通らなかったため `--force` を付けている）。その後の `doctor` は、2.1.311・2.1.355・2.1.358 の 3 つとも `SETTINGS_LOAD_OK` を返した。作業中のセッションでも、ユーザー設定の PreToolUse hook（`phase_artifact_hook.py` の警告）が出るようになった。
 
 ### 確認
 
@@ -100,8 +101,7 @@ skill-manager の `doctor` に `claude_settings` の検査を足した。イン�
 
 ### 残る制約
 
-- `doctor` を実行しなければ気づけない。定期実行や apply 時の自動実行は入れていない
-- 「`dot_claude/settings.json` を変えたらコミット前にこの検査を通す」という決まりは、`AGENTS.md` にまだ書いていない
+- `doctor` を実行しなければ気づけない。定期実行や apply 時の自動実行は入れていない。`AGENTS.md` の決まりは、source を変える Agent が実行することに頼っている
 - Claude Desktop の CLI の置き場は、アプリの実装に合わせた glob である。置き場が変わると、`PATH` の `claude` だけを尋ねる
 - `claude doctor` は、認証なしで API のホストへ到達確認の通信をする
 - 試験は repo に入れていない
