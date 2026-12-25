@@ -399,6 +399,7 @@ retire_codex_duplicates() {
   for name in "${names[@]}"; do
     [ -d "$CODEX_DIR/$name" ] || continue
     if [ ! -f "$AGENTS_DIR/$name/SKILL.md" ]; then
+      # shellcheck disable=SC2088  # 表示用の文字列で、path としては使わない
       warn "~/.agents/skills/$name が無いため ~/.codex/skills/$name を残す"
       continue
     fi
@@ -412,6 +413,7 @@ retire_codex_duplicates() {
     fi
   done
 }
+# shellcheck disable=SC2088  # 表示用の文字列で、path としては使わない
 log "~/.codex/skills の二重コピーを確認中"
 retire_codex_duplicates
 

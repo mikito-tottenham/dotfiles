@@ -219,4 +219,33 @@ ephemeral 環境（`scripts/bootstrap-web`、ADR-0045・ADR-0058）に限って�
 - 認証なしの一時 HOME と本物の `gh` で、実際の 2 本を 2 agent 分配備した: exit 0、failed 0。続けて認証なしで 1 本を取得すると（対象 13 回）、最後の応答が `X-Ratelimit-Used: 59` だったので、配備の消費は 46 回である。
 - 枠が残り 1 回の状態で同じ配備を実行した: exit 1、failed 4 で、4 行すべてに対処が出た。続けて `ghrun` で token を付けて実行すると、exit 0、failed 0 だった。
 - 撤去の試験 27 項目、`bash -n`（3.2 / 5.3）、`shellcheck -x`（警告は以前からある SC2088 の 2 件だけ）。実環境の `--dry-run` のログは修正の前後で同一だった（third-party は pin が一致していて skip される）。
-- 実環境への配備はやり直していない。
+- 実環境への配備はやり直していない。（その 3 の追記のとおり、同じ日にやり直した。）
+
+## 追記（2026-12-25 その 3）: 試験を repo に入れる
+
+### 経緯
+
+2026-12-24 からの 3 つの修正（旧コピーを残す、撤去済みの宣言が無い manifest、third-party の取得を 1 回にする）は、git 管理外の `.context/` に置いた試験 script で確かめていた。そのままでは、次に `scripts/deploy-skills` を変える人が同じ確認をできない。撤去済みの宣言の不具合は、この試験を書いている途中で偶然見つかったものである。
+
+### 決定
+
+1. 試験を `scripts/deploy-skills-selftest` として repo に入れる。`scripts/deploy-skills` を変えたら実行する（`AGENTS.md` に記載）。
+2. 試験は `HOME` と `DEPLOY_SKILLS_SOURCE` を `.context/deploy-skills-selftest/` の下へ向けて、試験用の正本と配備先で script を動かす。実際の配備先には触れない。
+3. GitHub へは接続しない。third-party の取得（`--pin`）は偽の `gh` がまね、first-party の install（`--from-local`）だけ本物の `gh` へ渡す。正本の skill と third-party の pin は試験用に作り、repo の実際の skill や pin には依存しない。
+4. 引数なしでは、PATH 上の bash と `/bin/bash` の版が違えば両方で実行する（macOS では 5.x と 3.2）。
+5. 通らない項目があるときは exit 1 とし、ログを見られるように一時ディレクトリを残す。すべて通ったら消す。
+6. root で実行すると、権限（`chmod`）で失敗をまねる 2 つの場面（複製の失敗、旧コピーを戻せない場合）は SKIP と表示して飛ばす。root は権限を無視するので、まねられない。
+7. 修正前の script で不具合を再現する項目は入れない（修正前の script を repo に置かないため）。
+
+### 採らなかった案
+
+- CI で実行する案。この repo には workflow が無く、試験には本物の `gh`（`gh skill`）が要る。必要になったら別に決める。
+- commit の hook で実行する案。実行に 20 秒ほどかかり、`scripts/deploy-skills` を変えないコミットにも掛かる。
+
+### 検証
+
+- `scripts/deploy-skills-selftest`: bash 5.3 と 3.2 のそれぞれで 111 項目が通った（計 23 秒）。`shellcheck -x` の警告なし。
+- 修正前の 3 つの版の script に当てると、どれも exit 1 になった。通らない項目は、旧コピーを残す修正の前の版で 45、撤去の修正の前の版で 24、取得を 1 回にする修正の前の版で 11 だった。
+- root での SKIP は、root で実行していないので確かめていない。
+- あわせて、`scripts/deploy-skills` に以前からあった `shellcheck` の警告 2 件（SC2088。表示用の文字列の `~`）を、理由を書いて無効にした。`shellcheck -x scripts/deploy-skills` は警告なしになった。
+- その 2 の変更の後、実環境へ配備し直した: exit 0、installed 38 / skipped 4 / failed 0。

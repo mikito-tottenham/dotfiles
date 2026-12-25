@@ -1,0 +1,427 @@
+#!/usr/bin/env bash
+# deploy-skills-selftest — scripts/deploy-skills を一時 HOME で動かして確かめる
+#
+# 実際の ~/.claude/skills と ~/.agents/skills には触らない。HOME と DEPLOY_SKILLS_SOURCE を
+# .context/deploy-skills-selftest/ の下へ向け、試験用の正本と配備先で script を実行する。
+# GitHub へは接続しない: third-party の取得 (--pin) は偽の gh がまね、first-party の install
+# (--from-local) だけ本物の gh へ渡す。
+#
+# 確かめること (経緯は ADR-0073 の 2026-12-24 / 2026-12-25 の追記):
+#   入れ替え    install が失敗・中断しても旧コピーが配備先に残る。成功時は正本に無いファイルが消える
+#   third-party 取得は skill 1 本につき 1 回で、Codex 用は取得したばかりのコピーの複製
+#   撤去        撤去済みの宣言が無い manifest でも黙って終わらない
+#
+# 使い方:
+#   scripts/deploy-skills-selftest            # PATH 上の bash と /bin/bash (版が違えば両方) で実行
+#   scripts/deploy-skills-selftest <bash>...  # 指定した bash で実行
+#
+# 通らない項目があるときは、ログを見られるように一時ディレクトリを残す。中に .claude/skills を
+# 含むので、確認が済んだら消すこと。root で実行すると、権限で失敗をまねる項目は SKIP になる。
+#
+# 終了コード: 0 = すべて通った / 1 = 通らない項目がある / 2 = 前提不足 (gh が無い など)
+set -uo pipefail
+
+case "${1:-}" in
+  -h|--help) sed -n '2,/^# 終了コード/p' "$0"; exit 0 ;;
+esac
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT="$REPO/scripts/deploy-skills"
+WORK="$REPO/.context/deploy-skills-selftest"
+PIN_REPO="example-owner/example-skills"  # 実在しなくてよい (取得は偽の gh がまねる)
+PIN_SHA="1111111111111111111111111111111111111111"
+PIN_NAME="gamma"
+T0=$(date +%s)
+
+die() { printf 'deploy-skills-selftest: %s\n' "$*" >&2; exit 2; }
+log() { printf '[selftest %s +%ss] %s\n' "$(date +%H:%M:%S)" "$(( $(date +%s) - T0 ))" "$*"; }
+# shellcheck disable=SC2016
+bash_version() { "$1" -c 'echo "$BASH_VERSION"'; }
+
+[ -f "$SCRIPT" ] || die "script が無い: $SCRIPT"
+REAL_GH="$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; command -v gh)" || die "gh が見つからない (first-party の install は本物の gh で行う)"
+"$REAL_GH" skill --help >/dev/null 2>&1 || die "gh に skill コマンドが無い: $REAL_GH"
+REAL_GREP="$(command -v grep)" || die "grep が見つからない"
+command -v perl >/dev/null || die "perl が見つからない"
+export SELFTEST_REAL_GH="$REAL_GH" SELFTEST_REAL_GREP="$REAL_GREP"
+CAN_DENY=true  # 権限 (chmod) で失敗をまねられるか。root は権限を無視するのでまねられない
+[ "$(id -u)" = 0 ] && CAN_DENY=false
+
+bashes=("$@")
+if [ ${#bashes[@]} -eq 0 ]; then
+  first="$(command -v bash)" || die "bash が見つからない"
+  bashes=("$first")
+  if [ -x /bin/bash ] && [ "$(bash_version /bin/bash)" != "$(bash_version "$first")" ]; then bashes+=(/bin/bash); fi
+fi
+
+# ---- 共通の道具 ---------------------------------------------------------------------
+pass=0; fail=0; skip=0
+BASH_BIN=""; W=""; SRC=""; H=""; RC=0
+ok()        { pass=$((pass + 1)); }
+ng()        { fail=$((fail + 1)); log "  FAIL: $1"; }
+skipped()   { skip=$((skip + 1)); log "  SKIP: $1"; }
+check()     { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok; else ng "$d"; fi; }
+check_not() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ng "$d"; else ok; fi; }
+deploy() { # $1=ログの名前, 以降 = deploy-skills の引数。終了コードを RC に入れる
+  local name="$1"; shift
+  HOME="$H" DEPLOY_SKILLS_SOURCE="$SRC" "$BASH_BIN" "$SCRIPT" "$@" >"$W/$name.log" 2>&1
+  RC=$?
+}
+no_swap_left() { # ls に 2 つの glob を渡すと片方が不一致なだけで失敗するので、1 つずつ見る
+  local d
+  for d in "$H/.claude/skills".deploy-swap.* "$H/.agents/skills".deploy-swap.*; do [ -e "$d" ] && return 1; done
+  return 0
+}
+make_skill() { # $1=name: 試験用の first-party skill を正本に作る (作り直すと元の内容に戻る)
+  rm -rf "$SRC/skills/$1"; mkdir -p "$SRC/skills/$1/references"
+  printf -- '---\nname: %s\ndescription: Fixture skill for the deploy-skills selftest. Use when testing.\n---\n\n# %s\n' "$1" "$1" >"$SRC/skills/$1/SKILL.md"
+  echo "note for $1" >"$SRC/skills/$1/references/note.md"
+}
+break_skill() { # frontmatter を不正な YAML にする (閉じていない flow sequence)
+  perl -0pi -e 's/\A---\n/---\nbroken: [unclosed\n/' "$SRC/skills/$1/SKILL.md"
+}
+snapshot() { rm -rf "$W/snap"; mkdir -p "$W/snap"; cp -R "$H/.claude/skills" "$W/snap/claude"; cp -R "$H/.agents/skills" "$W/snap/agents"; }
+pin_calls() { if [ -f "$H/gh-pin-calls.log" ]; then tr '\n' ',' <"$H/gh-pin-calls.log"; fi; }  # 例: "claude-code gamma,"
+reset_calls() { rm -f "$H/gh-pin-calls.log"; }
+tamper_pin() { # $@ = .claude / .agents: 配備コピーの pin を古く見せ、目印のファイルを置く
+  local d
+  for d in "$@"; do
+    perl -pi -e 's/github-pinned: .*/github-pinned: 0000000000000000000000000000000000000000/' "$H/$d/skills/$PIN_NAME/SKILL.md"
+    echo old >"$H/$d/skills/$PIN_NAME/OLD_MARK.txt"
+  done
+}
+write_lists() { # $@ = first-party の skill 名
+  {
+    echo '# shellcheck shell=bash'
+    echo "claude_skills=($*)"
+    echo "codex_skills=($*)"
+    echo "third_party_pins=(\"$PIN_REPO|$PIN_SHA|skills/$PIN_NAME|$PIN_NAME\")"
+  } >"$SRC/scripts/skill-lists.sh"
+}
+write_manifest() { # $1 = 撤去済みの宣言の種類 (none | heading | table | both), 以降 = first-party の skill 名
+  local kind="$1" agent s; shift
+  {
+    for agent in claude-code codex; do
+      for s in "$@"; do echo "gh skill install . $s --from-local --agent $agent --scope user"; done
+      echo "gh skill install $PIN_REPO skills/$PIN_NAME --pin $PIN_SHA --agent $agent --scope user"
+    done
+    # shellcheck disable=SC2016
+    case "$kind" in heading|both) echo '### `zz-old-heading`（撤去済み）' ;; esac
+    # shellcheck disable=SC2016
+    case "$kind" in table|both)   echo '| `zz-old-table` | 2026-01-01 | 試験用 |' ;; esac
+  } >"$SRC/docs/skills-install-manifest.md"
+}
+start_suite() { # $1 = 一時ディレクトリの名前
+  W="$WORK/bash-$(bash_version "$BASH_BIN")/$1"; SRC="$W/src"; H="$W/home"
+  mkdir -p "$SRC/skills" "$SRC/scripts" "$SRC/docs" "$H/.local/bin"
+  # 試験用の gh を一時 HOME の PATH 先頭 ($HOME/.local/bin) に置く。--from-local は本物へ渡す。
+  # --pin (third-party の取得) は本物へ渡さず、成功か失敗をまねる。
+  # FAKE_GH_MODE: 未設定 = まねた成功 / pin-fail = API 上限で取得失敗 / pin-neterr = 通信の失敗 /
+  #   pin-unreadable = 成功するが読めないファイルを含む (複製を失敗させる) / hang = 途中で止まる /
+  #   undeletable = 消せない書きかけを残して失敗
+  # --pin の呼び出しは $HOME/gh-pin-calls.log に "<agent> <skill>" で記録する (取得の回数を数える)
+  cat >"$H/.local/bin/gh" <<'FAKE'
+#!/bin/bash
+agent=""; prev=""
+for a in "$@"; do [ "$prev" = "--agent" ] && agent="$a"; prev="$a"; done
+case "$agent" in claude-code) base="$HOME/.claude/skills" ;; codex) base="$HOME/.agents/skills" ;; *) base="" ;; esac
+case "${FAKE_GH_MODE:-}" in
+  hang)
+    if [ "$3" = "." ] && [ "$4" = "$FAKE_GH_TARGET" ] && [ "$agent" = claude-code ]; then
+      mkdir -p "$base/$4"; echo partial >"$base/$4/PARTIAL"
+      sleep 30; exit 0
+    fi ;;
+  undeletable)
+    if [ "$3" = "." ] && [ "$4" = "$FAKE_GH_TARGET" ] && [ "$agent" = claude-code ]; then
+      mkdir -p "$base/$4/locked"; echo partial >"$base/$4/locked/PARTIAL"; chmod 555 "$base/$4/locked"
+      echo "simulated install failure" >&2
+      exit 1
+    fi ;;
+esac
+if [[ " $* " == *" --pin "* ]]; then
+  name="$(basename "$4")"; sha=""; prev=""
+  for a in "$@"; do [ "$prev" = "--pin" ] && sha="$a"; prev="$a"; done
+  echo "$agent $name" >>"$HOME/gh-pin-calls.log"
+  mkdir -p "$base/$name"
+  case "${FAKE_GH_MODE:-}" in
+    pin-fail)
+      echo partial >"$base/$name/PARTIAL"
+      echo "could not fetch blob: HTTP 403: API rate limit exceeded (simulated)" >&2
+      exit 1 ;;
+    pin-neterr)
+      echo partial >"$base/$name/PARTIAL"
+      echo "dial tcp: lookup api.github.com: no such host (simulated)" >&2
+      exit 1 ;;
+  esac
+  printf -- '---\nname: %s\ndescription: fake third-party skill for tests\nmetadata:\n  github-pinned: %s\n---\n\n# %s\n' "$name" "$sha" "$name" >"$base/$name/SKILL.md"
+  echo body >"$base/$name/body.txt"
+  if [ "${FAKE_GH_MODE:-}" = pin-unreadable ]; then echo x >"$base/$name/unreadable.txt"; chmod 000 "$base/$name/unreadable.txt"; fi
+  exit 0
+fi
+exec "$SELFTEST_REAL_GH" "$@"
+FAKE
+  chmod +x "$H/.local/bin/gh"
+}
+
+# ---- 入れ替えと third-party の取得 ------------------------------------------------------
+suite_swap() {
+  start_suite swap
+  make_skill alpha; make_skill beta
+  write_lists alpha beta
+  write_manifest table alpha beta
+
+  log "T1 空の HOME へ install"
+  deploy t1
+  check "T1 rc=0" test "$RC" = 0
+  local d s
+  for d in .claude .agents; do
+    for s in alpha beta "$PIN_NAME"; do check "T1 $d/skills/$s/SKILL.md がある" test -f "$H/$d/skills/$s/SKILL.md"; done
+  done
+  if [ "$fail" != 0 ]; then log "T1 が通らないので、この suite を中止する。ログ: $W/t1.log"; return 0; fi
+  check "T1 一時ディレクトリが残っていない" no_swap_left
+  check "T1 third-party の取得は 1 回だけ (claude-code 用)" test "$(pin_calls)" = "claude-code $PIN_NAME,"
+  check "T1 codex 用は claude-code 用と同じ内容" diff -r "$H/.claude/skills/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+  snapshot
+
+  log "T3 install が失敗しても旧コピーを残す (frontmatter を壊した beta)"
+  break_skill beta
+  deploy t3
+  check "T3 rc=1" test "$RC" = 1
+  check "T3 失敗 2 件" grep -q 'failed 2$' "$W/t3.log"
+  check "T3 旧コピーが元のまま (claude)" diff -r "$W/snap/claude/beta" "$H/.claude/skills/beta"
+  check "T3 旧コピーが元のまま (agents)" diff -r "$W/snap/agents/beta" "$H/.agents/skills/beta"
+  check "T3 失敗の行に「旧コピーを配備先に残した」と出る" grep -q 'beta: gh skill install 失敗: .*(旧コピーを配備先に残した)' "$W/t3.log"
+  check "T3 ほかの skill は入っている" test -f "$H/.claude/skills/alpha/SKILL.md"
+  check "T3 一時ディレクトリが残っていない" no_swap_left
+
+  log "T2 成功時は入れ替わる (正本に無いファイルが消える)"
+  make_skill beta
+  for d in .claude .agents; do echo stale >"$H/$d/skills/alpha/STALE.txt"; done
+  deploy t2
+  check "T2 rc=0" test "$RC" = 0
+  check_not "T2 STALE.txt が消えている (claude)" test -e "$H/.claude/skills/alpha/STALE.txt"
+  check_not "T2 STALE.txt が消えている (agents)" test -e "$H/.agents/skills/alpha/STALE.txt"
+  check "T2 入れ直した内容が元と同じ (claude)" diff -r "$W/snap/claude/alpha" "$H/.claude/skills/alpha"
+  check "T2 local-path が試験用の正本を指す" grep -q "local-path: .*$SRC/skills/alpha" "$H/.claude/skills/alpha/SKILL.md"
+  check "T2 一時ディレクトリが残っていない" no_swap_left
+
+  log "T4 third-party の取得が API 上限で失敗しても旧コピーを残す"
+  tamper_pin .claude .agents
+  check "T4 準備: pin を書き換えた" grep -q 'github-pinned: 0000000' "$H/.claude/skills/$PIN_NAME/SKILL.md"
+  snapshot
+  reset_calls
+  FAKE_GH_MODE=pin-fail deploy t4
+  check "T4 rc=1" test "$RC" = 1
+  check "T4 失敗 2 件" grep -q 'failed 2$' "$W/t4.log"
+  check "T4 旧コピーが元のまま (claude)" diff -r "$W/snap/claude/$PIN_NAME" "$H/.claude/skills/$PIN_NAME"
+  check "T4 旧コピーが元のまま (agents)" diff -r "$W/snap/agents/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+  check_not "T4 書きかけ (PARTIAL) が残っていない" test -e "$H/.claude/skills/$PIN_NAME/PARTIAL"
+  check "T4 一時ディレクトリが残っていない" no_swap_left
+  check "T4 失敗の行に API 上限の対処が出る (2 行)" test "$(grep -c 'WARN: \[third-party.*GitHub API の上限。.*ghrun scripts/deploy-skills' "$W/t4.log")" = 2
+
+  log "T4b third-party の取得が通信の失敗で失敗する"
+  FAKE_GH_MODE=pin-neterr deploy t4b
+  check "T4b rc=1" test "$RC" = 1
+  check "T4b 失敗の行は (network?) のまま" test "$(grep -c 'WARN: \[third-party.*(旧コピーを配備先に残した) (network?)' "$W/t4b.log")" = 2
+  check_not "T4b API 上限の対処は出ない" grep -q 'GitHub API の上限' "$W/t4b.log"
+  check "T4b 旧コピーが元のまま (agents)" diff -r "$W/snap/agents/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+
+  log "T10 --dry-run は複製の予定を表示する"
+  reset_calls
+  deploy t10 --dry-run
+  check "T10 rc=0" test "$RC" = 0
+  check "T10 cp の予定が出る" grep -q "\[dry-run\] would: cp -Rp $H/.claude/skills/$PIN_NAME $H/.agents/skills/$PIN_NAME" "$W/t10.log"
+  check "T10 gh で取得していない" test -z "$(pin_calls)"
+  check "T10 配備先が変わっていない (agents)" diff -r "$W/snap/agents" "$H/.agents/skills"
+
+  log "T5 取得は 1 回で、codex 用は取得したコピーの複製"
+  reset_calls
+  deploy t5
+  check "T5 rc=0" test "$RC" = 0
+  check "T5 取得は 1 回だけ (claude-code 用)" test "$(pin_calls)" = "claude-code $PIN_NAME,"
+  check "T5 codex 用は複製したと出る" grep -q "installed codex $PIN_NAME @.* (claude-code 用に取得したコピーを複製)" "$W/t5.log"
+  check "T5 codex 用は claude-code 用と同じ内容" diff -r "$H/.claude/skills/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+  check_not "T5 OLD_MARK.txt が消えている (claude)" test -e "$H/.claude/skills/$PIN_NAME/OLD_MARK.txt"
+  check_not "T5 OLD_MARK.txt が消えている (agents)" test -e "$H/.agents/skills/$PIN_NAME/OLD_MARK.txt"
+  check "T5 pin が戻っている (claude)" grep -q "github-pinned: $PIN_SHA" "$H/.claude/skills/$PIN_NAME/SKILL.md"
+  check "T5 pin が戻っている (agents)" grep -q "github-pinned: $PIN_SHA" "$H/.agents/skills/$PIN_NAME/SKILL.md"
+  check "T5 一時ディレクトリが残っていない" no_swap_left
+
+  log "T11 前から置いてあるコピーは複製元にしない (codex 用だけ入れ直す場合)"
+  tamper_pin .agents
+  mkdir -p "$H/.claude/skills/$PIN_NAME/__pycache__"; echo pyc >"$H/.claude/skills/$PIN_NAME/__pycache__/x.pyc"
+  reset_calls
+  deploy t11
+  check "T11 rc=0" test "$RC" = 0
+  check "T11 codex 用は取得する (複製しない)" test "$(pin_calls)" = "codex $PIN_NAME,"
+  check_not "T11 複製したとは出ない" grep -q '複製' "$W/t11.log"
+  check_not "T11 claude-code 側の生成物 (__pycache__) が codex 側へ入らない" test -e "$H/.agents/skills/$PIN_NAME/__pycache__"
+  check "T11 claude-code 側は触られていない" test -f "$H/.claude/skills/$PIN_NAME/__pycache__/x.pyc"
+  check_not "T11 OLD_MARK.txt が消えている (agents)" test -e "$H/.agents/skills/$PIN_NAME/OLD_MARK.txt"
+
+  if [ "$CAN_DENY" = true ]; then
+    log "T12 複製が失敗しても旧コピーを残す (取得は成功)"
+    tamper_pin .claude .agents
+    snapshot
+    reset_calls
+    FAKE_GH_MODE=pin-unreadable deploy t12
+    check "T12 rc=1" test "$RC" = 1
+    check "T12 失敗 1 件" grep -q 'failed 1$' "$W/t12.log"
+    check "T12 取得は 1 回だけ (失敗した複製の代わりに取得し直さない)" test "$(pin_calls)" = "claude-code $PIN_NAME,"
+    check "T12 claude-code 用は入っている" grep -q "github-pinned: $PIN_SHA" "$H/.claude/skills/$PIN_NAME/SKILL.md"
+    check "T12 codex 用の旧コピーが元のまま" diff -r "$W/snap/agents/$PIN_NAME" "$H/.agents/skills/$PIN_NAME"
+    check "T12 失敗の行に複製の失敗と旧コピーの保持が出る" grep -q "codex $PIN_NAME: 取得したコピーの複製 失敗: .*(旧コピーを配備先に残した)" "$W/t12.log"
+    check "T12 一時ディレクトリが残っていない" no_swap_left
+    chmod 644 "$H/.claude/skills/$PIN_NAME/unreadable.txt"; rm -f "$H/.claude/skills/$PIN_NAME/unreadable.txt"
+    deploy t12-recover
+    check "T12 読めないファイルを消すと入る (rc=0)" test "$RC" = 0
+    check "T12 回復後は pin が一致 (agents)" grep -q "github-pinned: $PIN_SHA" "$H/.agents/skills/$PIN_NAME/SKILL.md"
+  else
+    skipped "T12 複製の失敗 (root では読めないファイルを作れない)"
+  fi
+  snapshot
+
+  interrupt_test TERM
+  interrupt_test INT
+
+  if [ "$CAN_DENY" = true ]; then
+    log "T9 旧コピーを戻せないときは場所を知らせる (書きかけを消せない場合)"
+    FAKE_GH_MODE=undeletable FAKE_GH_TARGET=alpha deploy t9
+    check "T9 rc=1" test "$RC" = 1
+    check "T9 「旧コピーを戻せなかった。手動で戻すこと」と出る" grep -q 'alpha: gh skill install 失敗: .*旧コピーを戻せなかった。手動で戻すこと: .*deploy-swap\..*/alpha -> ' "$W/t9.log"
+    local bak=""
+    for d in "$H/.claude/skills".deploy-swap.*/alpha; do [ -d "$d" ] && bak="$d"; done
+    check "T9 旧コピーが一時ディレクトリに残っている" diff -r "$W/snap/claude/alpha" "${bak:-/nonexistent}"
+    if [ -n "$bak" ]; then # 手動での戻し: 書きかけを消して旧コピーを戻す
+      chmod -R u+w "$H/.claude/skills/alpha"; rm -rf "$H/.claude/skills/alpha"
+      mv "$bak" "$H/.claude/skills/alpha"; rmdir "$(dirname "$bak")"
+    fi
+    check "T9 手動で戻した後は元のまま" diff -r "$W/snap/claude/alpha" "$H/.claude/skills/alpha"
+  else
+    skipped "T9 旧コピーを戻せない場合 (root では消せないディレクトリを作れない)"
+  fi
+
+  log "T8 残った一時ディレクトリを次の実行が知らせる (消さない)"
+  mkdir -p "$H/.agents/skills.deploy-swap.STALE1/alpha"
+  deploy t8 --dry-run
+  check "T8 rc=0" test "$RC" = 0
+  check "T8 WARN が出る" grep -q 'WARN: 前回の入れ替えが中断して残った一時ディレクトリがある' "$W/t8.log"
+  check "T8 一時ディレクトリは消されていない" test -d "$H/.agents/skills.deploy-swap.STALE1/alpha"
+  rm -rf "$H/.agents/skills.deploy-swap.STALE1"
+
+  log "T7 --dry-run は何も変えず、実際の動きを表示する"
+  snapshot
+  deploy t7 --dry-run
+  check "T7 rc=0" test "$RC" = 0
+  check "T7 mv の予定が出る" grep -q "\[dry-run\] would: mv $H/.claude/skills/alpha $H/.claude/skills.deploy-swap.XXXXXX/ (install 成功で削除、失敗で復元)" "$W/t7.log"
+  check_not "T7 rm -rf の予定は出ない" grep -q 'would: rm -rf' "$W/t7.log"
+  check "T7 配備先が変わっていない (claude)" diff -r "$W/snap/claude" "$H/.claude/skills"
+  check "T7 配備先が変わっていない (agents)" diff -r "$W/snap/agents" "$H/.agents/skills"
+  check "T7 一時ディレクトリが作られていない" no_swap_left
+}
+
+interrupt_test() { # $1 = signal (プロセスグループ宛。INT は Ctrl-C と同じ届き方)
+  local sig="$1" pid waited=0
+  log "T6-$sig install の途中で SIG$sig を受けても旧コピーを戻す"
+  # 非対話 shell の & は SIGINT を無視にして子へ渡すので、exec の前に既定へ戻す
+  HOME="$H" DEPLOY_SKILLS_SOURCE="$SRC" FAKE_GH_MODE=hang FAKE_GH_TARGET=alpha \
+    perl -e 'setpgrp(0,0); $SIG{INT}="DEFAULT"; exec @ARGV' "$BASH_BIN" "$SCRIPT" >"$W/t6-$sig.log" 2>&1 &
+  pid=$!
+  until [ -e "$H/.claude/skills/alpha/PARTIAL" ] || [ "$waited" -ge 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+  check "T6-$sig 準備: install の途中で止まっている (書きかけあり)" test -e "$H/.claude/skills/alpha/PARTIAL"
+  check_not "T6-$sig 準備: 旧コピーは一時ディレクトリにどいている" no_swap_left
+  kill "-$sig" -- "-$pid"
+  wait "$pid"; RC=$?
+  check "T6-$sig 0 以外で終わる" test "$RC" != 0
+  check "T6-$sig 旧コピーが元のまま" diff -r "$W/snap/claude/alpha" "$H/.claude/skills/alpha"
+  check "T6-$sig 「中断されたため旧コピーを配備先へ戻した」と出る" grep -q '中断されたため旧コピーを配備先へ戻した' "$W/t6-$sig.log"
+  check "T6-$sig 一時ディレクトリが残っていない" no_swap_left
+  check_not "T6-$sig 偽の gh の sleep が残っていない" pgrep -g "$pid"
+}
+
+# ---- 撤去済みの宣言の読み取り ------------------------------------------------------------
+plant() { # $1 = .claude | .agents, $2 = name: local-path の無い skill を配備先に置く
+  mkdir -p "$H/$1/skills/$2"
+  printf -- '---\nname: %s\ndescription: planted for tests\n---\n' "$2" >"$H/$1/skills/$2/SKILL.md"
+}
+suite_retired() {
+  start_suite retired
+  make_skill alpha
+  write_lists alpha
+
+  log "B1 撤去済みの宣言が無い manifest でも配備できる"
+  write_manifest none alpha
+  plant .claude zz-old-heading
+  deploy b1
+  check "B1 rc=0" test "$RC" = 0
+  check "B1 撤去 0 件と出る" grep -q '撤去: 0 件' "$W/b1.log"
+  check "B1 failed 0 で終わる" grep -q 'installed 4 / retired 0 / skipped 0 / failed 0' "$W/b1.log"
+  check "B1 配備されている" test -f "$H/.claude/skills/alpha/SKILL.md"
+  check "B1 宣言が無いので、置いてあった skill は退避されない" test -f "$H/.claude/skills/zz-old-heading/SKILL.md"
+
+  log "B2 見出しの宣言だけの manifest"
+  write_manifest heading alpha
+  plant .agents zz-old-table
+  deploy b2
+  check "B2 rc=0" test "$RC" = 0
+  check "B2 見出しで宣言した skill が退避される" ls "$H/.local/share/skill-retired/"*/claude-skills/zz-old-heading/SKILL.md
+  check_not "B2 配備先からは無くなる" test -e "$H/.claude/skills/zz-old-heading"
+  check "B2 退避の理由が出る" grep -q 'retire: .*zz-old-heading.*manifest で撤去済み' "$W/b2.log"
+  check "B2 表で宣言していない skill は残る" test -f "$H/.agents/skills/zz-old-table/SKILL.md"
+
+  log "B3 撤去表だけの manifest"
+  write_manifest table alpha
+  deploy b3
+  check "B3 rc=0" test "$RC" = 0
+  check "B3 表で宣言した skill が退避される" ls "$H/.local/share/skill-retired/"*/agents-skills/zz-old-table/SKILL.md
+  check_not "B3 配備先からは無くなる" test -e "$H/.agents/skills/zz-old-table"
+
+  log "B4 見出しと表の両方がある manifest"
+  rm -rf "$H/.local/share"
+  write_manifest both alpha
+  plant .claude zz-old-heading; plant .claude zz-old-table
+  deploy b4
+  check "B4 rc=0" test "$RC" = 0
+  check "B4 2 件とも退避される" grep -q 'installed 2 / retired 2 / skipped 2 / failed 0' "$W/b4.log"
+
+  # 試験用の grep: FAKE_GREP_FAIL に当たるパターンだけ読み取りエラー (2) をまねる
+  cat >"$H/.local/bin/grep" <<'FAKE'
+#!/bin/bash
+case "${FAKE_GREP_FAIL:-}" in
+  heading) if [[ "$*" == *"撤去済み"* ]]; then echo "grep: simulated read error" >&2; exit 2; fi ;;
+  table)   if [[ "$*" == *'20[0-9]{2}-'* ]]; then echo "grep: simulated read error" >&2; exit 2; fi ;;
+esac
+exec "$SELFTEST_REAL_GREP" "$@"
+FAKE
+  chmod +x "$H/.local/bin/grep"
+  local which
+  for which in heading table; do
+    log "C-$which manifest を読めないときは黙らずに止まる ($which の grep が 2 を返す)"
+    FAKE_GREP_FAIL="$which" deploy "c-$which"
+    check "C-$which rc=1" test "$RC" = 1
+    check "C-$which ERROR で理由を出して止まる" grep -q 'ERROR: manifest の撤去済み宣言を読めなかった' "$W/c-$which.log"
+    check_not "C-$which 撤去の走査へ進んでいない" grep -q '撤去対象を走査中' "$W/c-$which.log"
+  done
+  rm -f "$H/.local/bin/grep"
+}
+
+# ---- 実行 ---------------------------------------------------------------------------
+if [ -d "$WORK" ]; then chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"; fi
+log "開始 対象=$SCRIPT bash=${#bashes[@]} 種類 gh=$REAL_GH 一時ディレクトリ=$WORK"
+total_fail=0
+n=0
+for BASH_BIN in "${bashes[@]}"; do
+  n=$((n + 1)); pass=0; fail=0; skip=0; t1=$(date +%s)
+  [ -x "$BASH_BIN" ] || die "bash を実行できない: $BASH_BIN"
+  log "[$n/${#bashes[@]}] bash $(bash_version "$BASH_BIN") ($BASH_BIN)"
+  suite_swap
+  suite_retired
+  log "[$n/${#bashes[@]}] bash $(bash_version "$BASH_BIN"): PASS $pass / FAIL $fail / SKIP $skip ($(( $(date +%s) - t1 ))s)"
+  total_fail=$((total_fail + fail))
+done
+if [ "$total_fail" != 0 ]; then
+  log "完了: 通らない項目が $total_fail 件ある。ログ: $WORK (確認が済んだら消すこと)"
+  exit 1
+fi
+chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"
+log "完了: すべて通った ($(( $(date +%s) - T0 ))s)。一時ディレクトリは消した"
