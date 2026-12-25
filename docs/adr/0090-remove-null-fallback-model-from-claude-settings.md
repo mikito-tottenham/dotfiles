@@ -101,7 +101,7 @@ skill-manager の `doctor` に `claude_settings` の検査を足した。イン�
 
 ### 残る制約
 
-- `doctor` を実行しなければ気づけない。定期実行や apply 時の自動実行は入れていない。`AGENTS.md` の決まりは、source を変える Agent が実行することに頼っている
+- `doctor` を実行しなければ気づけない。定期実行や apply 時の自動実行は入れていない。`AGENTS.md` の決まりは、source を変える Agent が実行することに頼っている。自動検査（commit 時の hook での検査と、LaunchAgent による 1 日 1 回程度の定期検査）を入れる案は、2026-12-25 にユーザーが「入れない」と決めた。あらためて提案しないこと
 - Claude Desktop の CLI の置き場は、アプリの実装に合わせた glob である。置き場が変わると、`PATH` の `claude` だけを尋ねる
 - `claude doctor` は、認証なしで API のホストへ到達確認の通信をする
 
