@@ -10,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -896,6 +898,191 @@ def check_project_skill_format() -> None:
             add_check("project_skill_format", "warn", warning["code"], warning["path"], warning["reason"], subject, "project")
 
 
+SETTINGS_CATEGORY = "claude_settings"
+SETTINGS_DOCTOR_TIMEOUT = 120  # seconds per `claude doctor` run; measured runs took 1-8 s
+INVALID_SETTINGS_HEADING = "Invalid settings"
+# Every Claude Code version tried rejects this file. A CLI whose `doctor` output does not
+# flag it cannot be trusted to flag the real file either, so that case is reported, not passed.
+CANARY_SETTINGS = '{"permissions": 5}\n'
+DESKTOP_CLI_PATTERNS = (
+    "claude-code-fixed/*/claude.app/Contents/MacOS/claude",
+    "claude-code/*/*/claude.app/Contents/MacOS/claude",
+)
+
+
+def find_claude_clis() -> list[Path]:
+    """Claude Code executables to ask: `claude` on PATH and, on macOS, the copies the desktop app runs."""
+    override = os.environ.get("SKILL_MANAGER_CLAUDE_CLIS")
+    if override is not None:
+        return [Path(item).expanduser() for item in override.split(os.pathsep) if item]
+    found: list[Path] = []
+    on_path = shutil.which("claude")
+    if on_path:
+        found.append(Path(on_path))
+    desktop_root = Path("~/Library/Application Support/Claude").expanduser()
+    for pattern in DESKTOP_CLI_PATTERNS:
+        found.extend(sorted(desktop_root.glob(pattern)))
+    return found
+
+
+def claude_cli_version(cli: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            [str(cli), "--version"], capture_output=True, text=True, timeout=30, check=False, stdin=subprocess.DEVNULL
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    words = completed.stdout.split()
+    return words[0] if completed.returncode == 0 and words else None
+
+
+def claude_doctor_invalid_settings(cli: Path, settings_text: str) -> tuple[list[str] | None, str]:
+    """Entries `claude doctor` lists under "Invalid settings" for this settings text.
+
+    The text goes into a throwaway CLAUDE_CONFIG_DIR and working directory and the environment
+    carries no credentials, so the run reads nothing from the real config. `claude doctor`
+    starts no session: it runs none of the file's hooks, apiKeyHelper, or statusLine commands.
+    Returns (None, reason) when the run itself failed.
+    """
+    with tempfile.TemporaryDirectory(prefix="skill-manager-settings-") as tmp:
+        root = Path(tmp)
+        for name in ("config", "bin", "cwd"):
+            (root / name).mkdir()
+        config_dir = root / "config"
+        (config_dir / "settings.json").write_text(settings_text, encoding="utf-8")
+        # `claude doctor` looks up credentials and probes keychain writes through `security`,
+        # which it finds on PATH. This stub fails every call, so the run never reaches the
+        # macOS keychain. Keep it first on PATH and keep HOME real: with a throwaway HOME and
+        # the real `security`, macOS put a "create login keychain" dialog on the user's screen
+        # for every run (2026-12-25).
+        security_stub = root / "bin" / "security"
+        security_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        security_stub.chmod(0o755)
+        env = {
+            "HOME": str(Path.home()),
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "TERM": "dumb",
+            "NO_COLOR": "1",
+            "CLAUDE_CONFIG_DIR": str(config_dir),
+        }
+        try:
+            completed = subprocess.run(
+                [str(cli), "doctor"],
+                cwd=root / "cwd",
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=SETTINGS_DOCTOR_TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f"`{cli} doctor` did not finish within {SETTINGS_DOCTOR_TIMEOUT}s"
+        except OSError as exc:
+            return None, f"`{cli} doctor` could not start: {exc}"
+        if completed.returncode != 0:
+            detail = (completed.stderr.strip() or completed.stdout.strip())[-300:]
+            return None, f"`{cli} doctor` exited {completed.returncode}: {detail}"
+        prefixes = {f"{config_dir}{os.sep}", f"{config_dir.resolve()}{os.sep}"}
+        entries: list[str] = []
+        in_section = False
+        for line in completed.stdout.splitlines():
+            if line.strip() == INVALID_SETTINGS_HEADING:
+                in_section = True
+                continue
+            if not in_section:
+                continue
+            if not line.strip():
+                break
+            entry = line.strip().removeprefix("- ")
+            for prefix in prefixes:
+                entry = entry.replace(prefix, "")
+            entries.append(entry)
+        return entries, ""
+
+
+def chezmoi_target_state(target: Path) -> str | None:
+    """Text chezmoi would write to `target`; None when chezmoi is absent or does not manage it."""
+    if shutil.which("chezmoi") is None:
+        return None
+    try:
+        completed = subprocess.run(
+            ["chezmoi", "cat", str(target)], capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f"{SETTINGS_CATEGORY}: chezmoi cat {target} failed ({exc}); source state not validated")
+        return None
+    if completed.returncode != 0:
+        log(f"{SETTINGS_CATEGORY}: chezmoi cat {target} exited {completed.returncode}; source state not validated")
+        return None
+    return completed.stdout
+
+
+def check_claude_settings() -> None:
+    """Ask each installed Claude Code CLI whether it accepts the user settings.json.
+
+    Claude Code does not load a settings file that fails its validation, so one bad value
+    silently turns off every hook and permission rule in the file. Each CLI version has its
+    own schema, so every version found is asked, about the deployed file and, when chezmoi
+    manages it and the two differ, about the state `chezmoi apply` would write.
+    """
+    settings_path = CLAUDE_HOME / "settings.json"
+    if not settings_path.exists():
+        add_check(SETTINGS_CATEGORY, "pass", "NO_ISSUES", settings_path, "no user settings.json to validate", "settings.json", "global")
+        return
+    try:
+        deployed_text = settings_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        add_check(SETTINGS_CATEGORY, "fail", "SETTINGS_UNREADABLE", settings_path, str(exc), "settings.json", "global")
+        return
+
+    clis: dict[str, Path] = {}
+    for cli in find_claude_clis():
+        version = claude_cli_version(cli)
+        if version is None:
+            add_check(SETTINGS_CATEGORY, "warn", "CLAUDE_CLI_UNUSABLE", cli, "`--version` failed, so this executable was not asked to validate settings.json", "claude", "global")
+            continue
+        clis.setdefault(version, cli)
+    if not clis:
+        if not RESULT["checks"].get(SETTINGS_CATEGORY):
+            add_check(SETTINGS_CATEGORY, "warn", "CLAUDE_CLI_NOT_FOUND", settings_path, "no `claude` executable on PATH or in the desktop app's directory, so settings.json was not validated", "claude", "global")
+        return
+
+    texts = {"deployed": deployed_text}
+    source_text = chezmoi_target_state(settings_path)
+    if source_text is not None and source_text != deployed_text:
+        texts["source"] = source_text
+    jobs = [(version, kind, text) for version in clis for kind, text in (("canary", CANARY_SETTINGS), *texts.items())]
+    log(f"{SETTINGS_CATEGORY}: {len(jobs)} `claude doctor` runs for versions {', '.join(sorted(clis))} ({', '.join(texts)})")
+    with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+        futures = {
+            (version, kind): pool.submit(claude_doctor_invalid_settings, clis[version], text)
+            for version, kind, text in jobs
+        }
+    for version in sorted(clis):
+        cli = clis[version]
+        canary, canary_error = futures[(version, "canary")].result()
+        if canary is None:
+            add_check(SETTINGS_CATEGORY, "warn", "SETTINGS_CHECK_FAILED", cli, canary_error, f"claude {version}", "global")
+            log(f"{SETTINGS_CATEGORY}: claude {version} canary run failed")
+            continue
+        if not canary:
+            add_check(SETTINGS_CATEGORY, "warn", "SETTINGS_CHECK_UNVERIFIED", cli, f'`claude doctor` listed nothing under "{INVALID_SETTINGS_HEADING}" for a deliberately invalid settings.json, so its output cannot show whether the real file loads', f"claude {version}", "global")
+            log(f"{SETTINGS_CATEGORY}: claude {version} canary not flagged")
+            continue
+        for kind in texts:
+            subject = f"claude {version} / {kind}"
+            what = "settings.json" if kind == "deployed" else "the state `chezmoi apply` would write"
+            entries, error = futures[(version, kind)].result()
+            if entries is None:
+                add_check(SETTINGS_CATEGORY, "warn", "SETTINGS_CHECK_FAILED", cli, error, subject, "global")
+            elif entries:
+                add_check(SETTINGS_CATEGORY, "fail", "SETTINGS_INVALID", settings_path, f"{cli} rejects {what}: {'; '.join(entries)}. Claude Code does not load a settings file that fails validation, hooks and permission rules included, unless the entry says only that field was ignored", subject, "global")
+            else:
+                add_check(SETTINGS_CATEGORY, "pass", "SETTINGS_LOAD_OK", settings_path, f'{cli} lists nothing under "{INVALID_SETTINGS_HEADING}" for {what}', subject, "global")
+            log(f"{SETTINGS_CATEGORY}: {subject} entries={'error' if entries is None else len(entries)}")
+
+
 def main() -> None:
     check_marketplace_plugins()
     check_codex_plugins()
@@ -909,6 +1096,7 @@ def main() -> None:
     check_codex_presence()
     check_agents_integrity()
     check_project_skill_format()
+    check_claude_settings()
     print(json.dumps(RESULT, ensure_ascii=False))
 
 

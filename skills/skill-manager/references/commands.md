@@ -150,6 +150,7 @@ Check:
 - Codex plugin declarations whose `skills`, `apps`, or `mcpServers` payload is missing
 - collisions with Codex `.system`
 - deprecated command-format skills still present
+- a Claude Code `settings.json` that an installed Claude Code version refuses to load
 
 Detection-first only.
 Do not rewrite state unless the user asks.
@@ -198,6 +199,22 @@ Remediation stays user-approved and follows the repository policy, not this skil
 2. Codex sync: from `cd "$(chezmoi source-path)"`, rerun the manifest's Codex block (`gh skill install . <name> --from-local --agent codex --scope user --force`), then move any `~/.codex/skills/<name>` with the same name into the dated retire directory. `scripts/deploy-skills` does both. Leave Codex-only skills (e.g. bundled ones such as `hatch-pet`) and `.system` untouched.
 3. Rerun `doctor` and confirm `retired_skills` and `first_party_sync` report `NO_ISSUES`.
 
+`claude_settings` asks every installed Claude Code version whether it accepts `~/.claude/settings.json`. Claude Code does not load a settings file that fails its validation, so one invalid value turns off every hook and permission rule in the file, and a session shows nothing about it (a `"fallbackModel": null` written for an older schema did this unnoticed). Each version carries its own schema, so `claude` on `PATH` and, on macOS, the copies the desktop app runs under `~/Library/Application Support/Claude/claude-code*/` are each asked, once per distinct version.
+
+How it asks: the settings text is copied into a throwaway `CLAUDE_CONFIG_DIR`, `claude doctor` runs there with an environment that holds no credentials, and the entries under its `Invalid settings` heading are the answer. `claude doctor` starts no session, so the file's hooks, `apiKeyHelper`, and `statusLine` commands do not run; it does send an unauthenticated reachability request to the API host. A stub `security` that always fails sits first on `PATH` and `HOME` stays the real one, so the run never reaches the macOS keychain (with a throwaway `HOME` and the real `security`, macOS showed a keychain dialog for every run). The runs are parallel and take a few seconds in total.
+
+- `SETTINGS_LOAD_OK` (pass): this version lists nothing under `Invalid settings`
+- `SETTINGS_INVALID` (fail): this version rejects the file; the reason quotes its entries. An entry that ends with "This field was ignored" drops only that field; any other entry means the whole file is not loaded
+- `SETTINGS_CHECK_UNVERIFIED` (warn): this version did not flag a deliberately invalid file, so its `claude doctor` output has changed and says nothing about the real file. Update `INVALID_SETTINGS_HEADING` / `CANARY_SETTINGS` in `scripts/lib/doctor_data.py`
+- `SETTINGS_CHECK_FAILED` (warn): `claude doctor` exited non-zero or did not finish in time
+- `CLAUDE_CLI_UNUSABLE` / `CLAUDE_CLI_NOT_FOUND` (warn): an executable did not answer `--version`, or none was found, so nothing was validated
+- `SETTINGS_UNREADABLE` (fail): the file exists but cannot be read as UTF-8 text
+- `NO_ISSUES` (pass): there is no user `settings.json`
+
+The subject names the version and what was read: `claude <version> / deployed` is the file on disk, `claude <version> / source` is the state `chezmoi apply` would write (`chezmoi cat`), checked only when chezmoi manages the file and the two differ. So an agent that edits the chezmoi source can confirm the edit loads before anyone applies it.
+
+Remediation: when `deployed` fails and `source` passes, the fix is already in the source and the user runs `chezmoi apply ~/.claude/settings.json`, then restarts Claude Code (an agent does not apply its own settings file). When `source` fails, fix the chezmoi source first. When chezmoi does not manage the file, report the entry and let the user decide the edit.
+
 ### `parity`
 
 Check whether the dotfiles source and the agent environments still match (formerly the `agent-env-parity` skill). The checks themselves live in existing scripts; this command only decides which check runs where and how the result is summarized. Do not reimplement a check or write a new comparison script; if a check is missing, propose it as a change to the owning script.
@@ -211,13 +228,14 @@ Premises:
 |---|---|---|---|
 | Source checkout vs origin | `git -C "$(chezmoi source-path)" fetch origin`, then `git -C "$(chezmoi source-path)" rev-list --left-right --count HEAD...origin/HEAD` and `git status --short` | local | user decision (pull / push need approval) |
 | Skill deployment (retired skills still deployed, drift from source, duplicate `~/.codex/skills` copies, branch-worktree installs) | `doctor` (`retired_skills` / `first_party_sync` / `source_drift` / `source_branch`) | local | `doctor` remediation steps above |
+| Claude Code `settings.json` loads in every installed Claude Code version (deployed file and chezmoi source state) | `doctor` (`claude_settings`) | local | `doctor` remediation above; the user applies |
 | Local dotfiles (Claude / Codex config and other managed files) vs the real files | `scripts/chezmoi-drift` (no arguments) and `scripts/chezmoi-drift --check-ignore` | local | dotfile-update skill; `--apply` / `--restore` change state and need approval |
 | Cloud environment reproduction (skills / CLIs / MCP / presence of secrets) | `scripts/verify-cloud-parity --json` | inside a cloud session (locally, cloud-only items show `N/A`) | keep `scripts/skill-lists.sh` and `docs/skills-install-manifest.md` in sync (dotfiles `AGENTS.md`, skill management section) |
 
 Steps:
 1. Decide the aspects (one row when the request names one aspect; all rows top to bottom for "check everything") and create `.context/<task>/` (`agent-env-parity-<YYYY-MM-DD>` when no task name is given).
 2. Record the source checkout location and its ahead/behind count against origin. When it is not in sync, state in the report that "drift from source" below means drift from the local checkout, not from origin.
-3. Run `bash <skill-dir>/scripts/executable_doctor.sh > .context/<task>/doctor.json 2> .context/<task>/doctor.log`, then extract the non-pass items of `retired_skills`, `first_party_sync`, `source_drift`, and `source_branch`. Other categories (plugins and so on) are out of scope; keep only their counts.
+3. Run `bash <skill-dir>/scripts/executable_doctor.sh > .context/<task>/doctor.json 2> .context/<task>/doctor.log`, then extract the non-pass items of `retired_skills`, `first_party_sync`, `source_drift`, `source_branch`, and `claude_settings`. Other categories (plugins and so on) are out of scope; keep only their counts.
 4. From the dotfiles checkout root run `scripts/chezmoi-drift` and `scripts/chezmoi-drift --check-ignore` and save the output. Without options they only list; they never apply or restore.
 5. Inside a cloud session run `scripts/verify-cloud-parity --json` and save it. A local run only confirms local prerequisites (CLIs, chezmoi layout) and must not be written up as a cloud result.
 6. Summarize everything in one table.

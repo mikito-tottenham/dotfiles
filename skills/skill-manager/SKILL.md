@@ -94,20 +94,20 @@ Parse `$ARGUMENTS` and choose one of the commands below. If the user intent is a
 | `update` | Update external installs | `gh skill update` |
 | `publish` | Publish a skill to GitHub | `gh skill publish` |
 | `adopt <skill>` | Adopt an external skill into a git-managed copy | manual, policy-gated |
-| `doctor` | Detect drift, broken installs, collisions, stale or branch-worktree first-party sources, retired skills still deployed, Codex sync gaps | `scripts/executable_doctor.sh` |
+| `doctor` | Detect drift, broken installs, collisions, stale or branch-worktree first-party sources, retired skills still deployed, Codex sync gaps, a Claude Code `settings.json` that an installed Claude Code version refuses to load | `scripts/executable_doctor.sh` |
 | `parity` | Read-only drift check between the dotfiles source and the agent environments: source checkout vs origin, deployed skills (`doctor`), local dotfiles (`scripts/chezmoi-drift`), cloud sessions (`scripts/verify-cloud-parity`); reports gaps, changes nothing | existing scripts, routed |
 | `sync codex` | Compatibility mirror for skills whose policy is explicitly `mirror` | manual |
 
 ## Scripts
 
-`list` and `doctor` are backed by scripts in this skill's `scripts/` directory (about 72KB of Python; do not read them unless changing them). They need only Python 3.11+ (both pick the first such interpreter among `python3`, `python3.14` … `python3.11` on `PATH`) and, for `doctor`'s source-drift, source-branch, retired-skill, and first-party sync checks, `chezmoi` on `PATH` or `SKILL_MANAGER_SOURCE_PATH`.
+`list` and `doctor` are backed by scripts in this skill's `scripts/` directory (about 88KB of Python; do not read them unless changing them). They need only Python 3.11+ (both pick the first such interpreter among `python3`, `python3.14` … `python3.11` on `PATH`) and, for `doctor`'s source-drift, source-branch, retired-skill, and first-party sync checks, `chezmoi` on `PATH` or `SKILL_MANAGER_SOURCE_PATH`. `doctor` also asks each installed Claude Code version, by running `claude doctor` in a throwaway config directory, whether `~/.claude/settings.json` loads (`claude_settings`); this adds a few seconds, starts no session, and is described in `references/commands.md`.
 
 ```bash
 bash <skill-dir>/scripts/executable_list.sh            # inventory JSON (add --full for plugin payloads)
 bash <skill-dir>/scripts/executable_doctor.sh          # checks JSON with summary/pass/warn/fail
 ```
 
-`<skill-dir>` is `skills/skill-manager` in the publisher source or the installed directory under `~/.claude/skills` / `~/.agents/skills`; the installed copy keeps the `executable_` filename prefix and no execute bit, so invoke through `bash`. Both scripts print JSON to stdout and never modify state; `doctor` writes progress lines to stderr. Override home directories with `SKILL_MANAGER_CLAUDE_HOME` / `SKILL_MANAGER_CODEX_HOME` / `SKILL_MANAGER_AGENTS_HOME`, and the install manifest with `SKILL_MANAGER_MANIFEST`, when auditing another layout.
+`<skill-dir>` is `skills/skill-manager` in the publisher source or the installed directory under `~/.claude/skills` / `~/.agents/skills`; the installed copy keeps the `executable_` filename prefix and no execute bit, so invoke through `bash`. Both scripts print JSON to stdout and never modify state; `doctor` writes progress lines to stderr. Override home directories with `SKILL_MANAGER_CLAUDE_HOME` / `SKILL_MANAGER_CODEX_HOME` / `SKILL_MANAGER_AGENTS_HOME`, the install manifest with `SKILL_MANAGER_MANIFEST`, and the list of Claude Code executables to ask with `SKILL_MANAGER_CLAUDE_CLIS` (separated by `:`), when auditing another layout.
 
 ## Inventory rules
 

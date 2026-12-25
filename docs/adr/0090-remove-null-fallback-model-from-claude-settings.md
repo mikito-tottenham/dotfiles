@@ -5,6 +5,8 @@ worked_at: 2026-12-25 JST
 agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 status: accepted
 related_adr: ["0054", "0075", "0086"]
+updated_at: 2026-12-25
+updated_by_agent_model: "Claude Fable 5.2 (claude-fable-5-2)"
 ---
 
 # ADR 0090: Claude Code の settings.json から fallbackModel: null を外す
@@ -63,4 +65,43 @@ settings.json を一時の `CLAUDE_CONFIG_DIR` へ写し、環境変数を空に
 
 ## 残る課題
 
-settings.json が読み込まれなくなっても、気づく仕組みが無い。CLI の更新でキーの型が変わると、同じことがまた起きる。settings.json を CLI に読ませる検査を、skill-manager の doctor か `scripts/chezmoi-drift` に足す案がある。この変更では入れていない。
+settings.json が読み込まれなくなっても、気づく仕組みが無い。CLI の更新でキーの型が変わると、同じことがまた起きる。settings.json を CLI に読ませる検査を、skill-manager の doctor か `scripts/chezmoi-drift` に足す案がある。この変更では入れていない（同日の追記で doctor に足した）。
+
+## 追記（2026-12-25）: doctor に読み込み検査を足し、実機へ反映した
+
+作業した Agent のモデル: Claude Fable 5.2 (claude-fable-5-2)
+
+### 決めたこと
+
+skill-manager の `doctor` に `claude_settings` の検査を足した。インストール済みの Claude Code の版ごとに、`~/.claude/settings.json` を受け付けるかを尋ねる。
+
+1. 尋ね方は `claude doctor` にする。settings.json を一時の `CLAUDE_CONFIG_DIR` へ写し、認証情報を持たない環境で実行して、出力の `Invalid settings` の節を読む。`claude doctor` はセッションを始めないので、設定の hook・`apiKeyHelper`・`statusLine` を実行しない（3 つの版で、印を書くコマンドを仕込んで確認）。上の Verification で使った `claude -p` は、設定を読み込めた場合に SessionStart の hook を実行するので、検査には使わない。
+2. 版ごとに尋ねる。対象は `PATH` の `claude` と、Claude Desktop が持つコピー（`~/Library/Application Support/Claude/claude-code*/` 配下）で、同じ版は 1 回にまとめる。schema は版ごとに違い、Desktop の CLI は先に更新されるためである。
+3. 検査そのものを確かめる。わざと壊した設定（`{"permissions": 5}`）を同じ CLI に読ませ、指摘されなければ pass にせず `SETTINGS_CHECK_UNVERIFIED`（warn）にする。`claude doctor` の出力の形が変わったときに、黙って pass し続けないためである。
+4. 配備済みのファイルに加えて、chezmoi が管理していて中身が違うときは、`chezmoi apply` が書く状態（`chezmoi cat`）も尋ねる。Agent は自分の settings.json を apply できないので、source を直した時点で読み込めることを確かめられるようにする。
+5. キーチェーンに触れさせない。必ず失敗する `security` の代役を `PATH` の先頭に置き、`HOME` は実際のホームのままにする。
+
+### 5 の経緯
+
+最初の実装と試験は、`HOME` も一時フォルダへ向けていた。`claude doctor` は `security` コマンドで認証情報を探し、キーチェーンへの書き込みを試す。仮の `HOME` にはログインキーチェーンが無いため、macOS が作成の許可（`system.keychain.create.loginkc`）を求めるダイアログを、実行のたびにユーザーの画面へ出した。12:04〜12:09 に 18 件である。別のセッションが authd のログから原因を特定した。
+
+3 つの版とも `security` を `PATH` から探すことを、呼び出しを記録する代役で確かめた（1 回の実行で 3〜4 回呼ばれる）。代役を置いた後は、authd のキーチェーン要求は 0 件である。`HOME` を実際のホームに戻したのは、将来の版が代役を通らなくなった場合でも、キーチェーン作成のダイアログにはならないようにするためである。
+
+### 実機への反映
+
+ユーザーが 12:15 に `chezmoi apply ~/.claude/settings.json` を実行した。その後の `doctor` は、2.1.311・2.1.355・2.1.358 の 3 つとも `SETTINGS_LOAD_OK` を返した。作業中のセッションでも、ユーザー設定の PreToolUse hook（`phase_artifact_hook.py` の警告）が出るようになった。
+
+### 確認
+
+- 偽の CLI を使う試験（`.context/` に置いた script、63 項目）: 正しい設定、null、同じ版の重複、版ごとに判定が分かれる場合、canary を指摘しない CLI、異常終了、`--version` の失敗、CLI なし、source と配備済みの差の 3 通り、渡る環境変数と `PATH`、読めないファイル、timeout
+- 本物の CLI 3 つの版に fixture を読ませる試験（16 項目）: 空の設定は pass、null・壊れた JSON・`"hooks": "x"` は fail
+- 実機の `doctor`: 反映前は配備済みが 3 つの版で fail、source が pass。反映後は 3 つの版で pass。所要は 5〜6 秒（それまでの doctor は 0.5 秒）
+- `scripts/skill-quick-validate skills/skill-manager`: 通過
+
+### 残る制約
+
+- `doctor` を実行しなければ気づけない。定期実行や apply 時の自動実行は入れていない
+- 「`dot_claude/settings.json` を変えたらコミット前にこの検査を通す」という決まりは、`AGENTS.md` にまだ書いていない
+- Claude Desktop の CLI の置き場は、アプリの実装に合わせた glob である。置き場が変わると、`PATH` の `claude` だけを尋ねる
+- `claude doctor` は、認証なしで API のホストへ到達確認の通信をする
+- 試験は repo に入れていない
