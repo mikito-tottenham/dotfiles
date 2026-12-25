@@ -196,6 +196,7 @@ Conductor などのツールが git worktree を立ち上げて dotfiles を編�
 | `docs/` | 運用ルール、ADR、補助ドキュメント |
 | `scripts/` | repo 運用スクリプト |
 | `scripts/deploy-skills-selftest` | `scripts/deploy-skills` の試験。一時 HOME で動かし、実際の配備先と GitHub には触れない |
+| `scripts/skill-manager-doctor-selftest` | skill-manager の doctor（`claude_settings` の検査）の試験。偽の CLI で動かし、実際の `~/.claude` と Claude Code には触れない |
 | `scripts/adr-number-check` | ADR 番号の重複検査。commit 時は repo ローカルの Claude / Codex hook が新規の衝突だけを止める |
 
 ### chezmoi ソースとの主な対応

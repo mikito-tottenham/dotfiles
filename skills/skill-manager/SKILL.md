@@ -147,8 +147,9 @@ After updating this skill:
 
 1. Run `scripts/skill-quick-validate <skill-dir>` from this repository
 2. If helper scripts were changed, run `bash scripts/executable_doctor.sh | python3 -m json.tool >/dev/null` and `bash scripts/executable_list.sh >/dev/null` as smoke checks
-3. Re-read the whole `SKILL.md` and remove contradictions with current tooling
-4. If the repo-local validator is unavailable, use the `skill-creator` validator as a fallback and record any runtime dependency issue
+3. If `scripts/lib/doctor_data.py` was changed, run the repository's `scripts/skill-manager-doctor-selftest` and fix every failing item; it drives the `claude_settings` check with fake Claude Code executables and fixtures under `.context/`, so it touches neither `~/.claude` nor an installed CLI
+4. Re-read the whole `SKILL.md` and remove contradictions with current tooling
+5. If the repo-local validator is unavailable, use the `skill-creator` validator as a fallback and record any runtime dependency issue
 
 For this repository's publisher source, use:
 

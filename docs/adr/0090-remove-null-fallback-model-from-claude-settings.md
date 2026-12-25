@@ -104,4 +104,34 @@ skill-manager の `doctor` に `claude_settings` の検査を足した。イン�
 - `doctor` を実行しなければ気づけない。定期実行や apply 時の自動実行は入れていない。`AGENTS.md` の決まりは、source を変える Agent が実行することに頼っている
 - Claude Desktop の CLI の置き場は、アプリの実装に合わせた glob である。置き場が変わると、`PATH` の `claude` だけを尋ねる
 - `claude doctor` は、認証なしで API のホストへ到達確認の通信をする
-- 試験は repo に入れていない
+
+## 追記（2026-12-25 その 2）: 試験を repo に入れる
+
+作業した Agent のモデル: Claude Fable 5.2 (claude-fable-5-2)
+
+### 経緯
+
+`claude_settings` の検査は、git 管理外の `.context/` に置いた試験 script で確かめていた。そのままでは、次に `doctor_data.py` を変える人が同じ確認をできない。
+
+### 決めたこと
+
+1. 試験を `scripts/skill-manager-doctor-selftest` として repo に入れる。置き場所、進捗の出し方、終了コードは `scripts/deploy-skills-selftest`（ADR-0073）に合わせる。skill の `scripts/` には置かない。配備先で動かすものではなく、一時フォルダを repo の `.context/` に作るためである。
+2. 既定では偽の CLI だけを使う。doctor を環境変数（`SKILL_MANAGER_CLAUDE_HOME`、`SKILL_MANAGER_CLAUDE_CLIS` など）で `.context/skill-manager-doctor-selftest/` の fixture へ向け、`--version` と `doctor` にだけ答える偽の CLI と、偽の `chezmoi` を読ませる。実際の `~/.claude` と、インストール済みの Claude Code には触れない。
+3. doctor が作る一時フォルダも、`TMPDIR` で同じ場所の下へ向ける。システムの一時フォルダを見ると、同じ時刻に別のセッションが実行した doctor の一時フォルダで「一時フォルダが残らない」の確認が落ちる。
+4. 偽の CLI は、`security` が doctor の置いた代役のときだけ実行する。検査が退行して代役が `PATH` から外れても、試験が本物の `security` を呼ばないようにするためである。
+5. 本物の CLI に fixture を読ませる試験は、`--real` を付けたときだけ動かす。本物の CLI は doctor 経由（`claude_doctor_invalid_settings()`）でだけ呼び、試験から `claude doctor` を直接呼ばない。`HOME` も変えない（上の「5 の経緯」のとおり）。`--real` では、doctor の一時フォルダを実機と同じ場所（システムの一時フォルダ）に作る。repo の下に作ると CLI の実行場所が repo の中になり、実機と条件が変わる。
+6. 通らない項目があるときは exit 1 とし、記録を見られるように一時ディレクトリを残す。すべて通ったら消す。
+7. `doctor_data.py` を変えたらこの試験を通すことを、skill の `SKILL.md` の Validation に足す。
+
+### 確認
+
+- 既定（偽の CLI だけ）: 15 の場面、63 項目が通った（12〜16 秒）。`/usr/bin/python3`（3.9）から起動しても通る（3.11 以上の Python を探して使う）
+- `--real`: 加えて、本物の CLI 3 つの版に 4 つの fixture を読ませる 16 項目が通り、合計 79 項目（27 秒）。実行中、authd のキーチェーン要求は 0 件
+- 検査を 1 か所ずつ壊した `doctor_data.py` の写し 6 つに当てると、どれも exit 1 になった。壊し方は、canary を見ない、呼び出し元の環境変数をそのまま渡す、仮の `HOME` を渡す、`security` の代役を `PATH` から外す、source を常に尋ねる、同じ版をまとめない、である。代役を外した写しでは、偽の CLI は `security` を実行しなかった
+- 試験の後、システムの一時フォルダに doctor の一時フォルダは残らず、偽の CLI の `sleep` も残らなかった
+
+### 残る制約
+
+- 試験が確かめるのは `claude_settings` の検査だけである。doctor のほかの検査（plugin、配備の同期など）は、fixture が空なので中身を確かめていない
+- 試験は手で実行する。CI や commit の hook では動かしていない
+- `doctor_data.py` を変えたら試験を通す決まりは、`AGENTS.md` には入っていない。この作業での `AGENTS.md` の編集は auto mode に止められ、足すかどうかはユーザーの判断に残した

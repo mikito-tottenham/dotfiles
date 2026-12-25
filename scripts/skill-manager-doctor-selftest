@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""skill-manager-doctor-selftest — skill-manager の doctor の claude_settings 検査を偽の CLI で確かめる
+
+実際の ~/.claude と、この Mac に入っている Claude Code には触れない。doctor を環境変数
+(SKILL_MANAGER_CLAUDE_HOME / SKILL_MANAGER_CLAUDE_CLIS など) で
+.context/skill-manager-doctor-selftest/ の下の fixture へ向け、偽の CLI (`--version` と `doctor`
+にだけ答え、渡された環境を記録する shell script) と偽の chezmoi を読ませる。doctor が作る
+一時フォルダも、TMPDIR で同じ場所の下へ向ける。
+
+確かめること (経緯は ADR-0090 の 2026-12-25 の追記):
+  判定        CLI が何も指摘しない設定は pass、指摘した設定は fail。版ごとに尋ね、同じ版は 1 回にまとめる
+  検査の検査  わざと壊した設定を指摘しない CLI は pass にしない。異常終了・timeout・`--version` の失敗・
+              CLI が 1 本も無い場合は warn
+  source      chezmoi が書く状態は、配備済みと中身が違うときだけ尋ねる
+  隔離        CLI へ渡る環境変数と PATH は決めたものだけ。HOME は実際のホームのままで、
+              security は必ず失敗する代役
+
+使い方:
+  scripts/skill-manager-doctor-selftest          # 偽の CLI だけ (既定)
+  scripts/skill-manager-doctor-selftest --real   # 加えて、この Mac の本物の CLI に fixture を読ませる
+
+--real は本物の CLI を doctor 経由 (doctor_data.py の claude_doctor_invalid_settings()) でだけ呼ぶ。
+この script から本物の `claude doctor` を直接呼んだり、HOME を一時フォルダへ向けたりしないこと。
+仮の HOME では、実行のたびに macOS がキーチェーン作成のダイアログを画面に出す。--real では、
+本物の CLI が認証なしで API のホストへ到達確認の通信をする。
+
+通らない項目があるときは、記録を見られるように一時ディレクトリを残す。確認が済んだら消すこと。
+
+終了コード: 0 = すべて通った / 1 = 通らない項目がある / 2 = 前提不足 (Python 3.11 以上が無い など)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+DOCTOR = REPO / "skills" / "skill-manager" / "scripts" / "executable_doctor.sh"
+LIB = REPO / "skills" / "skill-manager" / "scripts" / "lib"
+WORK = REPO / ".context" / "skill-manager-doctor-selftest"
+TMP_PREFIX = "skill-manager-settings-"  # doctor_data.py が一時フォルダに付ける名前
+PYTHON_CANDIDATES = ("python3", "python3.14", "python3.13", "python3.12", "python3.11")  # executable_doctor.sh と同じ順
+T0 = time.time()
+
+passed = 0
+failed = 0
+
+
+def log(msg: str) -> None:
+    print(f"[selftest {time.strftime('%H:%M:%S')} +{int(time.time() - T0)}s] {msg}", flush=True)
+
+
+def die(msg: str) -> None:
+    print(f"skill-manager-doctor-selftest: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def check(name: str, cond: bool, detail: str = "") -> None:
+    global passed, failed
+    if cond:
+        passed += 1
+    else:
+        failed += 1
+        log(f"  FAIL: {name}" + (f" ({detail})" if detail else ""))
+
+
+def find_python() -> str:
+    """doctor_data.py を import できる Python (3.11 以上。tomllib を使う) を探す。"""
+    if sys.version_info >= (3, 11):
+        return sys.executable
+    for name in PYTHON_CANDIDATES:
+        path = shutil.which(name)
+        if path is None:
+            continue
+        probe = subprocess.run([path, "-c", "import sys; sys.exit(sys.version_info < (3, 11))"], check=False)
+        if probe.returncode == 0:
+            return path
+    die(f"python3 >= 3.11 が見つからない (試した名前: {', '.join(PYTHON_CANDIDATES)})")
+    raise AssertionError("unreachable")
+
+
+# ---- 偽の CLI と偽の chezmoi --------------------------------------------------------------
+# 偽の claude の mode:
+#   strict    = わざと壊した設定 (canary) と fallbackModel: null を指摘する
+#   lenient   = canary だけ指摘する (null を受け付ける版をまねる)
+#   blind     = 何も指摘しない (doctor の出力の形が変わった版をまねる)
+#   crash     = doctor が exit 3 / hang = doctor が返らない / noversion = --version が exit 1
+# 呼び出しは <CLI>.calls、doctor へ渡った環境は <CLI>.env、security の見え方は <CLI>.sec に記録する。
+# security は、doctor が置いた代役のときだけ実行する (本物を呼ぶとキーチェーンに触れる)。
+FAKE_CLI = r"""#!/bin/bash
+# 偽の claude。mode: __MODE__ / version: __VERSION__
+printf '%s\n' "$*" >> "__LOG__.calls"
+if [ "${1:-}" = "--version" ]; then
+  [ "__MODE__" = "noversion" ] && exit 1
+  echo "__VERSION__ (Claude Code)"; exit 0
+fi
+[ "${1:-}" = "doctor" ] || exit 64
+{ echo "--- doctor pwd=$PWD"; env | sort; } >> "__LOG__.env"
+sec="$(command -v security)"
+case "$sec" in
+  */__TMP_PREFIX__*/bin/security) security find-generic-password -s probe >/dev/null 2>&1; rc=$? ;;
+  *) rc="not-run" ;;
+esac
+{ echo "path=$sec"; echo "rc=$rc"; } >> "__LOG__.sec"
+f="$CLAUDE_CONFIG_DIR/settings.json"
+[ "__MODE__" = "crash" ] && { echo "boom" >&2; exit 3; }
+[ "__MODE__" = "hang" ] && exec sleep 30
+echo "Claude Code doctor"
+echo
+echo "Running: fake (__VERSION__)"
+bad=""
+case "__MODE__" in
+  strict)  grep -q '"permissions": 5' "$f" && bad="permissions: Expected object, but received number"
+           grep -q '"fallbackModel": null' "$f" && bad="fallbackModel: Expected array, but received null" ;;
+  lenient) grep -q '"permissions": 5' "$f" && bad="permissions: Expected object, but received number" ;;
+  blind)   : ;;
+esac
+if [ -n "$bad" ]; then
+  echo
+  echo "Invalid settings"
+  echo "- $f › $bad"
+fi
+echo
+echo "No installation issues found."
+"""
+
+# 偽の chezmoi。cat は __CAT__ があればその中身を返し、無ければ管理外として exit 1
+FAKE_CHEZMOI = r"""#!/bin/bash
+case "${1:-}" in
+  source-path) echo "__SRC__" ;;
+  cat) [ -f "__CAT__" ] && cat "__CAT__" || { echo "not managed" >&2; exit 1; } ;;
+  *) exit 64 ;;
+esac
+"""
+
+VALID = '{"effortLevel": "high"}\n'
+NULL = '{"effortLevel": "high", "fallbackModel": null}\n'
+
+
+class Case:
+    """1 つの場面の fixture: 空の ~/.claude などの代わり、偽の chezmoi、偽の CLI、doctor 用の一時フォルダ。"""
+
+    def __init__(self, name: str, own_tmp: bool = True) -> None:
+        self.name = name
+        self.root = WORK / name
+        self.own_tmp = own_tmp
+        for sub in ("claude", "codex", "agents", "src/skills", "bin", "clis", "tmp"):
+            (self.root / sub).mkdir(parents=True)
+        self.clis: list[Path] = []
+        self.cat_file = self.root / "chezmoi-cat.txt"
+        chezmoi = self.root / "bin" / "chezmoi"
+        chezmoi.write_text(
+            FAKE_CHEZMOI.replace("__SRC__", str(self.root / "src")).replace("__CAT__", str(self.cat_file))
+        )
+        chezmoi.chmod(chezmoi.stat().st_mode | stat.S_IXUSR)
+
+    def settings(self, text: str | bytes) -> None:
+        path = self.root / "claude" / "settings.json"
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text)
+
+    def source(self, text: str) -> None:
+        self.cat_file.write_text(text)
+
+    def cli(self, mode: str, version: str) -> Path:
+        path = self.root / "clis" / f"claude-{len(self.clis)}-{mode}"
+        path.write_text(
+            FAKE_CLI.replace("__MODE__", mode)
+            .replace("__VERSION__", version)
+            .replace("__LOG__", str(path))
+            .replace("__TMP_PREFIX__", TMP_PREFIX)
+        )
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        self.clis.append(path)
+        return path
+
+    def env(self, clis: list[Path] | None = None) -> dict[str, str]:
+        # HOME は変えない (doctor は実際のホームを CLI へ渡す。場面 t13 で確かめる)。
+        # 呼び出し元の SKILL_MANAGER_* は引き継がない。
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SKILL_MANAGER_")}
+        env.update(
+            SKILL_MANAGER_CLAUDE_HOME=str(self.root / "claude"),
+            SKILL_MANAGER_CODEX_HOME=str(self.root / "codex"),
+            SKILL_MANAGER_AGENTS_HOME=str(self.root / "agents"),
+            SKILL_MANAGER_SOURCE_PATH=str(self.root / "src"),
+            SKILL_MANAGER_CLAUDE_CLIS=os.pathsep.join(str(c) for c in (self.clis if clis is None else clis)),
+            PATH=f"{self.root / 'bin'}{os.pathsep}{env['PATH']}",
+            SECRET_PROBE_TOKEN="must-not-reach-the-cli",
+        )
+        if self.own_tmp:
+            env["TMPDIR"] = str(self.root / "tmp")
+        return env
+
+    def run(self, clis: list[Path] | None = None) -> list[dict]:
+        """doctor を実行し、claude_settings の検査結果を返す。"""
+        done = subprocess.run(
+            ["bash", str(DOCTOR)],
+            env=self.env(clis),
+            capture_output=True,
+            text=True,
+            timeout=300,
+            cwd=self.root,
+            check=False,
+        )
+        (self.root / "doctor.err").write_text(done.stderr)
+        (self.root / "doctor.json").write_text(done.stdout)
+        check(f"{self.name}: doctor は exit 0", done.returncode == 0, f"rc={done.returncode} {done.stderr[-200:]}")
+        try:
+            result = json.loads(done.stdout)
+        except json.JSONDecodeError as exc:
+            check(f"{self.name}: 出力は JSON", False, str(exc))
+            return []
+        counted = sum(len(v) for v in result["checks"].values())
+        check(f"{self.name}: summary の合計が検査の数と合う", counted == sum(result["summary"].values()))
+        return result["checks"].get("claude_settings", [])
+
+
+def codes(checks: list[dict]) -> list[tuple[str, str, str]]:
+    return sorted((c["status"], c["code"], c["subject"]) for c in checks)
+
+
+def calls(cli: Path) -> list[str]:
+    path = Path(f"{cli}.calls")
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def read(path: str) -> str:
+    return Path(path).read_text() if Path(path).exists() else ""
+
+
+# ---- 偽の CLI だけで動く場面 ----------------------------------------------------------------
+FAKE_CASES: list = []  # (名前, 説明, 関数)
+
+
+def fake_case(name: str, title: str):
+    def register(func):
+        FAKE_CASES.append((name, title, func))
+        return func
+
+    return register
+
+
+@fake_case("t01-no-settings", "settings.json が無ければ CLI を呼ばない")
+def t01(c: Case) -> None:
+    cli = c.cli("strict", "9.9.1")
+    got = c.run()
+    check("t01: settings.json が無ければ NO_ISSUES の pass 1 件", codes(got) == [("pass", "NO_ISSUES", "settings.json")], str(codes(got)))
+    check("t01: CLI を 1 度も呼ばない", calls(cli) == [], str(calls(cli)))
+
+
+@fake_case("t02-valid", "正しい設定は pass")
+def t02(c: Case) -> None:
+    cli = c.cli("strict", "9.9.1")
+    c.settings(VALID)
+    got = c.run()
+    check("t02: 正しい設定は SETTINGS_LOAD_OK", codes(got) == [("pass", "SETTINGS_LOAD_OK", "claude 9.9.1 / deployed")], str(codes(got)))
+    check("t02: doctor を canary と本物の 2 回呼ぶ", calls(cli).count("doctor") == 2, str(calls(cli)))
+
+
+@fake_case("t03-null", "CLI が指摘した設定 (fallbackModel: null) は fail")
+def t03(c: Case) -> None:
+    c.cli("strict", "9.9.1")
+    c.settings(NULL)
+    got = c.run()
+    check("t03: null は SETTINGS_INVALID の fail", codes(got) == [("fail", "SETTINGS_INVALID", "claude 9.9.1 / deployed")], str(codes(got)))
+    reason = got[0]["reason"] if got else ""
+    check("t03: 理由に CLI の指摘が入る", "fallbackModel: Expected array, but received null" in reason, reason)
+    check("t03: 理由に一時フォルダの path が残らない", TMP_PREFIX not in reason, reason)
+    check("t03: path は実際の settings.json", bool(got) and got[0]["path"] == str(c.root / "claude" / "settings.json"))
+
+
+@fake_case("t04-same-version-twice", "同じ版の CLI は 1 回にまとめる")
+def t04(c: Case) -> None:
+    a = c.cli("strict", "9.9.1")
+    b = c.cli("strict", "9.9.1")
+    c.settings(VALID)
+    got = c.run()
+    check("t04: 同じ版の CLI は 1 回だけ検査する", codes(got) == [("pass", "SETTINGS_LOAD_OK", "claude 9.9.1 / deployed")], str(codes(got)))
+    check("t04: 2 本目には doctor を呼ばない", calls(b).count("doctor") == 0 and calls(a).count("doctor") == 2, f"{calls(a)} {calls(b)}")
+
+
+@fake_case("t05-two-versions", "版ごとに判定が分かれる")
+def t05(c: Case) -> None:
+    c.cli("strict", "9.9.2")
+    c.cli("lenient", "9.9.1")
+    c.settings(NULL)
+    got = c.run()
+    check(
+        "t05: 版ごとに判定が分かれる (片方だけ null を拒否)",
+        codes(got) == [("fail", "SETTINGS_INVALID", "claude 9.9.2 / deployed"), ("pass", "SETTINGS_LOAD_OK", "claude 9.9.1 / deployed")],
+        str(codes(got)),
+    )
+
+
+@fake_case("t06-blind", "わざと壊した設定を指摘しない CLI は pass にしない")
+def t06(c: Case) -> None:
+    c.cli("blind", "9.9.1")
+    c.settings(NULL)
+    got = c.run()
+    check("t06: canary を指摘しない CLI は pass にせず warn", codes(got) == [("warn", "SETTINGS_CHECK_UNVERIFIED", "claude 9.9.1")], str(codes(got)))
+
+
+@fake_case("t07-crash", "doctor が異常終了する CLI")
+def t07(c: Case) -> None:
+    c.cli("crash", "9.9.1")
+    c.settings(VALID)
+    got = c.run()
+    check("t07: doctor が異常終了したら SETTINGS_CHECK_FAILED の warn", codes(got) == [("warn", "SETTINGS_CHECK_FAILED", "claude 9.9.1")], str(codes(got)))
+    check("t07: 理由に終了コードと stderr が入る", bool(got) and "exited 3" in got[0]["reason"] and "boom" in got[0]["reason"], got[0]["reason"] if got else "")
+
+
+@fake_case("t08-noversion", "--version に失敗する CLI")
+def t08(c: Case) -> None:
+    c.cli("noversion", "9.9.1")
+    c.settings(VALID)
+    got = c.run()
+    check("t08: --version に失敗する CLI は CLAUDE_CLI_UNUSABLE の warn だけ", codes(got) == [("warn", "CLAUDE_CLI_UNUSABLE", "claude")], str(codes(got)))
+
+
+@fake_case("t09-no-cli", "CLI が 1 本も無い")
+def t09(c: Case) -> None:
+    c.settings(VALID)
+    got = c.run(clis=[])
+    check("t09: CLI が 1 本も無ければ CLAUDE_CLI_NOT_FOUND の warn", codes(got) == [("warn", "CLAUDE_CLI_NOT_FOUND", "claude")], str(codes(got)))
+
+
+@fake_case("t10-source-fixed-target-broken", "source は直っていて、配備済みが壊れている")
+def t10(c: Case) -> None:
+    c.cli("strict", "9.9.1")
+    c.settings(NULL)
+    c.source(VALID)
+    got = c.run()
+    check(
+        "t10: 配備済みは fail、chezmoi の source は pass",
+        codes(got) == [("fail", "SETTINGS_INVALID", "claude 9.9.1 / deployed"), ("pass", "SETTINGS_LOAD_OK", "claude 9.9.1 / source")],
+        str(codes(got)),
+    )
+
+
+@fake_case("t11-source-equals-target", "source と配備済みが同じ")
+def t11(c: Case) -> None:
+    cli = c.cli("strict", "9.9.1")
+    c.settings(VALID)
+    c.source(VALID)
+    got = c.run()
+    check("t11: source と配備済みが同じなら配備済みだけ検査", codes(got) == [("pass", "SETTINGS_LOAD_OK", "claude 9.9.1 / deployed")], str(codes(got)))
+    check("t11: doctor は 2 回", calls(cli).count("doctor") == 2, str(calls(cli)))
+
+
+@fake_case("t12-source-broken-target-ok", "source だけ壊れている")
+def t12(c: Case) -> None:
+    c.cli("strict", "9.9.1")
+    c.settings(VALID)
+    c.source(NULL)
+    got = c.run()
+    check(
+        "t12: source だけ壊れていれば source が fail",
+        codes(got) == [("fail", "SETTINGS_INVALID", "claude 9.9.1 / source"), ("pass", "SETTINGS_LOAD_OK", "claude 9.9.1 / deployed")],
+        str(codes(got)),
+    )
+    src = [g for g in got if g["subject"].endswith("source")]
+    check("t12: 理由が apply 後の状態だと分かる", bool(src) and "chezmoi apply" in src[0]["reason"], src[0]["reason"] if src else "")
+
+
+@fake_case("t13-isolation", "CLI へ渡る環境変数・PATH・HOME・security")
+def t13(c: Case) -> None:
+    cli = c.cli("strict", "9.9.1")
+    c.settings(VALID)
+    c.run()
+    envlog = read(f"{cli}.env")
+    check("t13: 偽 CLI に環境の記録がある", "--- doctor" in envlog)
+    check("t13: 呼び出し元の環境変数 (token を想定した値) が渡らない", "SECRET_PROBE_TOKEN" not in envlog and "must-not-reach-the-cli" not in envlog)
+    check("t13: HOME は実際のホーム (仮の HOME だとキーチェーン作成のダイアログが出る)", f"HOME={Path.home()}\n" in envlog, envlog[:300])
+    path_line = next((line for line in envlog.splitlines() if line.startswith("PATH=")), "")
+    first = path_line.removeprefix("PATH=").split(":")[0]
+    check("t13: PATH の先頭は一時フォルダの bin", TMP_PREFIX in first and first.endswith("/bin"), path_line)
+    check("t13: PATH の残りは /usr/bin:/bin だけ", path_line.removeprefix("PATH=").split(":")[1:] == ["/usr/bin", "/bin"], path_line)
+    seclog = read(f"{cli}.sec")
+    sec_paths = [line.removeprefix("path=") for line in seclog.splitlines() if line.startswith("path=")]
+    sec_rcs = [line for line in seclog.splitlines() if line.startswith("rc=")]
+    check("t13: CLI から見える security は代役", bool(sec_paths) and all(TMP_PREFIX in x and x.endswith("/bin/security") for x in sec_paths), seclog)
+    check("t13: 代役の security は必ず失敗する", bool(sec_rcs) and all(rc == "rc=1" for rc in sec_rcs), seclog)
+    check("t13: CLAUDE_CONFIG_DIR は一時フォルダ", "CLAUDE_CONFIG_DIR=" in envlog and TMP_PREFIX in envlog)
+    check("t13: 実行場所は一時フォルダ", all(TMP_PREFIX in line for line in envlog.splitlines() if line.startswith("--- doctor")))
+    names = {line.split("=", 1)[0] for line in envlog.splitlines() if "=" in line and not line.startswith("---")}
+    allowed = {"HOME", "PATH", "TERM", "NO_COLOR", "CLAUDE_CONFIG_DIR", "PWD", "SHLVL", "_", "OLDPWD"}
+    check("t13: 渡る環境変数は決めたものだけ", names <= allowed, str(sorted(names - allowed)))
+    tmp = c.root / "tmp"  # doctor の一時フォルダは TMPDIR でここへ向けてある
+    left = sorted(tmp.glob(f"{TMP_PREFIX}*"))
+    check("t13: 一時フォルダが残らない", first.startswith(f"{tmp}{os.sep}") and left == [], f"first={first} left={left}")
+
+
+@fake_case("t14-unreadable", "UTF-8 で読めない settings.json")
+def t14(c: Case) -> None:
+    cli = c.cli("strict", "9.9.1")
+    c.settings(b'{"a": "\xff\xfe"}')
+    got = c.run()
+    check("t14: UTF-8 で読めない settings.json は SETTINGS_UNREADABLE の fail", codes(got) == [("fail", "SETTINGS_UNREADABLE", "settings.json")], str(codes(got)))
+    check("t14: CLI を呼ばない", calls(cli) == [], str(calls(cli)))
+
+
+@fake_case("t15-timeout", "doctor が返らない CLI (timeout を 2 秒にして関数を直接呼ぶ)")
+def t15(c: Case) -> None:
+    cli = c.cli("hang", "9.9.1")
+    probe = (
+        "import sys; sys.argv=['doctor_data']; sys.path.insert(0, %r); import doctor_data as d; "
+        "from pathlib import Path; d.SETTINGS_DOCTOR_TIMEOUT=2; r=d.claude_doctor_invalid_settings(Path(%r), '{}'); "
+        "import json; print(json.dumps(r))" % (str(LIB), str(cli))
+    )
+    done = subprocess.run([PYTHON, "-c", probe], env=c.env(), capture_output=True, text=True, timeout=120, check=False)
+    out = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
+    check("t15: timeout は (None, 理由) を返す", out.startswith("[null,") and "did not finish within 2s" in out, f"{out} {done.stderr[-200:]}")
+
+
+def fake_suite() -> None:
+    for n, (name, title, func) in enumerate(FAKE_CASES, 1):
+        log(f"[{n}/{len(FAKE_CASES)}] {name}: {title}")
+        func(Case(name))
+
+
+# ---- 本物の CLI に fixture を読ませる場面 (--real のときだけ) ---------------------------------
+REAL_FIXTURES = (  # (名前, settings.json の中身, 期待する status, code, 理由に入るはずの語)
+    ("valid", "{}\n", "pass", "SETTINGS_LOAD_OK", ""),
+    ("null", '{"fallbackModel": null}\n', "fail", "SETTINGS_INVALID", "fallbackModel"),
+    ("badjson", '{"effortLevel": "high",', "fail", "SETTINGS_INVALID", "JSON"),
+    ("hooks-string", '{"hooks": "x"}\n', "fail", "SETTINGS_INVALID", "hooks"),
+)
+
+
+def real_suite() -> None:
+    # 本物の CLI は、実機の doctor と同じ場所 (システムの一時フォルダ) で動かす。TMPDIR を repo の
+    # 下へ向けると、CLI の実行場所が repo の中になり、実機と条件が変わる。
+    finder = Case("real-find", own_tmp=False)
+    probe = (
+        "import sys, json; sys.argv=['doctor_data']; sys.path.insert(0, %r); import doctor_data as d; "
+        "print(json.dumps([str(p) for p in d.find_claude_clis()]))" % str(LIB)
+    )
+    env = {k: v for k, v in finder.env().items() if k != "SKILL_MANAGER_CLAUDE_CLIS"}
+    done = subprocess.run([PYTHON, "-c", probe], env=env, capture_output=True, text=True, timeout=60, check=False)
+    try:
+        found = json.loads(done.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        found = []
+    log(f"本物の CLI: {len(found)} 本")
+    check("real: この Mac で CLI が見つかる", len(found) >= 1, f"{found} {done.stderr[-200:]}")
+    if not found:
+        return
+    for n, (name, text, status, code, needle) in enumerate(REAL_FIXTURES, 1):
+        log(f"[{n}/{len(REAL_FIXTURES)}] real-{name}: どの版も {status} {code}")
+        c = Case(f"real-{name}", own_tmp=False)
+        c.settings(text)
+        got = c.run(clis=[Path(p) for p in found])
+        statuses = {(g["status"], g["code"]) for g in got}
+        check(f"real-{name}: どの版も {status} {code}", statuses == {(status, code)} and len(got) >= 1, str(codes(got)))
+        if needle:
+            check(f"real-{name}: 理由に {needle} が入る", all(needle in g["reason"] for g in got), str([g["reason"][:160] for g in got]))
+        log(f"  real-{name}: {sorted(g['subject'] for g in got)}")
+
+
+# ---- 実行 -------------------------------------------------------------------------------
+def main() -> int:
+    global PYTHON
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--real", action="store_true")
+    parser.add_argument("-h", "--help", action="store_true")
+    args = parser.parse_args()
+    if args.help:
+        print((__doc__ or "").strip())
+        return 0
+    if not DOCTOR.is_file():
+        die(f"doctor が無い: {DOCTOR}")
+    if shutil.which("bash") is None:
+        die("bash が見つからない")
+    PYTHON = find_python()
+
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    log(f"開始 対象={DOCTOR} python={PYTHON} 本物の CLI={'使う (--real)' if args.real else '使わない'} 一時ディレクトリ={WORK}")
+    fake_suite()
+    log(f"偽の CLI: PASS {passed} / FAIL {failed}")
+    if args.real:
+        before = (passed, failed)
+        real_suite()
+        log(f"本物の CLI: PASS {passed - before[0]} / FAIL {failed - before[1]}")
+    if failed:
+        log(f"完了: 通らない項目が {failed} 件ある (PASS {passed})。記録: {WORK} (確認が済んだら消すこと)")
+        return 1
+    shutil.rmtree(WORK)
+    log(f"完了: すべて通った (PASS {passed}、{int(time.time() - T0)}s)。一時ディレクトリは消した")
+    return 0
+
+
+PYTHON = sys.executable
+
+if __name__ == "__main__":
+    sys.exit(main())
