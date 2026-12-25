@@ -108,6 +108,15 @@ CLI を Web API 側に置くのが最も摩擦が小さい。
 - `slack-account yoake auth status` が `auth.test ok`（token_type=user）で exit 0 になることを確認した。
   外部共有チャンネルへの実投稿は未検証。
 
+## 追記（2026-12-25）: yoake プロファイルに files:write を追加
+
+- yoake の Slack App「Ebishima apps」の User Token Scopes に `files:write` を足し、ワークスペースへ
+  再インストールした（ユーザー指示。作業: Claude Fable 5.2）。scope は `chat:write` と `files:write`。
+- きっかけは、外部共有チャンネルのスレッドへ PDF を添付する `slack-account yoake upload` が
+  `missing_scope (files:write:user)` で失敗したこと。
+- 再インストール後も token の値は変わらず、1Password の更新と `slack-account --refresh` は不要だった。
+- 外部共有チャンネルへの `post` と `upload`（スレッド返信、PDF 4 通）が通ることを確認した。
+
 ## 未決
 
 - `taskell` 以外のプロファイルで user token と bot token のどちらを使うか（投稿者名の見え方）は
