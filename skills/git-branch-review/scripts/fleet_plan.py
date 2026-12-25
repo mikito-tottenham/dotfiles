@@ -9,7 +9,8 @@ The plan only lists candidates. Deletion needs explicit user approval and runs t
 fleet_delete_local.py (local branches) or the commands printed by fleet_verify_remote.py.
 Protected and never listed for deletion:
 - branches checked out in any worktree, including Claude Desktop session worktrees under .claude/worktrees/
-- the worktrees under .claude/worktrees/ themselves (counted only)
+- the worktrees under .claude/worktrees/ themselves (counted only; fleet_remove_worktrees.py removes them
+  for a scope the user stated)
 - remote branches used as the base of an open PR
 - remote branches checked out in a session worktree of any local checkout of the same GitHub repo
   (kept_in_session_worktree), or in another worktree / main checkout with activity in the last
@@ -186,7 +187,8 @@ def render_md(plan: dict, sources: list[str]) -> str:
         "`git worktree prune` の候補。`.claude/worktrees/` 配下は除外済み。\n",
         tbl(plan["worktree_prune"], ["repo", "worktree"]),
         f"## J. 保護対象\n- Desktop セッションの worktree（`.claude/worktrees/`）: {plan['session_worktrees']} 件。"
-        "ここで checkout 中のブランチと worktree は整理対象にしない（片付けはセッションのアーカイブで行う）\n"
+        "ここで checkout 中のブランチと worktree は計画の対象にしない（片付けはアプリ側で行う。"
+        "ユーザーが範囲を明示した場合だけ fleet_remove_worktrees.py を使う）\n"
         f"- open PR の base として残すリモートブランチ: {len(plan['kept_as_pr_base'])} 本\n"
         f"- B から外したリモートのマージ済みブランチ: セッション worktree で checkout 中 {len(plan['kept_in_session_worktree'])} 本、"
         f"直近 {plan['recent_hours']}h に動きのある worktree / main checkout で checkout 中 {len(plan['kept_recent_worktree'])} 本"

@@ -1,7 +1,7 @@
 ---
 title: Fleet cleanup — repo 横断のブランチ / PR / worktree 棚卸しと削除
-updated_at: 2026-10-23
-source: ~/Claude/.context/2026-09-26-branch-pr-cleanup の scan.py / plan.py / delete_local.py / verify_remote.py を汎用化
+updated_at: 2026-12-25
+source: ~/Claude/.context/2026-09-26-branch-pr-cleanup の scan.py / plan.py / delete_local.py / verify_remote.py を汎用化。fleet_remove_worktrees.py は ~/Claude/.context/2026-12-25-branch-fleet-b の remove_session_worktrees.py / remove_temp_worktrees.py をまとめたもの
 ---
 
 # Fleet cleanup
@@ -10,7 +10,8 @@ source: ~/Claude/.context/2026-09-26-branch-pr-cleanup の scan.py / plan.py / d
 
 ## 守ること
 
-- `.claude/worktrees/` 配下は Claude Desktop セッションの作業場所。その worktree と、そこで checkout 中のブランチは消さない（片付けはセッションのアーカイブで行う）。script も計画・削除・リモート削除のすべてで除外する。リモートブランチは同じ GitHub repo のどの checkout（`duplicate_of` の checkout や旧 slug の checkout を含む）のセッション worktree で checkout 中でも除外する
+- `.claude/worktrees/` 配下は Claude Desktop セッションの作業場所。その worktree と、そこで checkout 中のブランチは、既定では消さない（worktree が消えたセッションは、そのままでは再開できない）。計画・ローカル削除・リモート削除の script（`fleet_plan.py` / `fleet_delete_local.py` / `fleet_verify_remote.py`）は常に除外する。リモートブランチは同じ GitHub repo のどの checkout（`duplicate_of` の checkout や旧 slug の checkout を含む）のセッション worktree で checkout 中でも除外する
+- worktree を消すのは、ユーザーがチャットで範囲（種別と、動きのない日数）を明示した場合だけ。セッション用は、先にアプリの片付け機能（Claude Desktop なら `mcp__ccd_host__clean_up_worktrees`。30 / 60 / 90 日以上動きのないセッションが対象）を使い、それで残った分を手順 7 の `fleet_remove_worktrees.py` で消す。`.context` に単発の script を書かない
 - 直近 24h に動き（コミット、checkout、未コミットの編集）のある worktree と main checkout で checkout 中のブランチも、リモート削除の対象から外す（`fleet_common.RECENT_HOURS`）
 - squash マージ済みは祖先判定では検出できない。マージ済み PR の head SHA との一致（scan 時に `merged_pr_heads` として記録）か、merge しても tree が変わらないことで判定する
 - 削除・クローズ・マージ・push はユーザーの明示承認を区分ごとに取ってから実行する。承認範囲外の区分（他者のブランチ、未マージの残骸、古い PR のクローズなど）は提案に留める
@@ -58,7 +59,21 @@ source: ~/Claude/.context/2026-09-26-branch-pr-cleanup の scan.py / plan.py / d
 
    この script は削除しない。plan の `checkouts` にある全 checkout の worktree を実行時に読み直し、セッション worktree か直近 24h に動きのある worktree で checkout 中のブランチを skip する。`checkouts` の無い古い plan や読めない checkout がある repo はコマンドを出さずに skip するので、fleet_plan.py を再実行する。出力の `CMD` 行（repo ごとの `git -C <path> push origin --delete ...`）をユーザーに示し、承認後に 1 行ずつ単独で実行する。実行後に open PR 数を確認し、巻き添えのクローズが無いことを確かめる
 6. worktree の登録掃除（区分 I）は `git -C <repo> worktree prune --dry-run` で確認してから、承認後に repo ごとに単独実行する
-7. 結果を `$D/04-result.md` にまとめる: 承認範囲、実施件数、skip 理由、見送り項目、復元方法
+7. worktree の削除（ユーザーが範囲を明示した場合だけ。計画の区分には入らない）
+
+   ```bash
+   python3 <skill>/scripts/fleet_remove_worktrees.py --scan "$D/01-scan.json" --kind session --min-idle-days 7 --out "$D/06-worktrees-dryrun.json"   # dry-run
+   python3 <skill>/scripts/fleet_remove_worktrees.py --execute --dry-run-result "$D/06-worktrees-dryrun.json" --out "$D/06-worktrees-result.json"  # 承認後
+   ```
+
+   - `--kind session` は `.claude/worktrees/` 配下、`--kind temp` は Agent が作ったそれ以外の worktree（`.context/wt/<branch>` など）。`~/.codex/worktrees/` と main checkout は候補にしない。`--min-idle-days` はユーザーが示した日数で、1 未満は受け付けない。`--repo` で repo を絞れる
+   - dry-run はその種別の worktree を全件並べ、消せるもの（`would remove`）と skip の理由を出す。この一覧の件数と内訳をユーザーに示して承認を取る。`--execute` は dry-run で `would remove` だったものだけを対象にし、消す直前に同じ検査をやり直す（dry-run の後で条件を満たすようになったものは消さない）
+   - 検査: 登録済みで lock されていない / HEAD・ブランチ・tip が scan から不変 / default に取り込み済み（祖先、tree が変わらない、マージ済み PR の head と一致のいずれか）/ git 上の動き（コミット、checkout、未コミットの編集）が指定日数以上前 / その path の Claude Code の会話記録（`~/.claude/projects/` の jsonl）の更新が指定日数以上前か記録なし / cwd にしているプロセスなし（`lsof`。使えないときは何も消さずに止まる）/ 追跡ファイルの編集なし
+   - git 管理外のファイル（untracked と ignored）は、消す前に `$D/wt-backup/<repo>__<kind>__<フォルダ名>.tar.gz` へ保存する。合計が `--max-backup-mb`（既定 300）を超える worktree は skip するので、中身を見て上限を上げるか見送るかを決める
+   - 復元: `git -C <repo> worktree add <worktree> -b <branch> <tip>` のあと、そのフォルダで tar を展開する（path・full SHA・tar の場所は result JSON）
+   - リモートブランチには触れない。worktree が無くなって空いたマージ済みのリモートブランチは、手順 1・2・5 をやり直して消す
+   - この script や `fleet_common.py` を変えたら `python3 <skill>/scripts/fleet_remove_worktrees_selftest.py --work-dir "$D"` を実行し、すべて ok になることを確かめる（使い捨ての repo で dry-run・削除・復元を試す。実在の repo と GitHub には触れない）
+8. 結果を `$D/04-result.md` にまとめる: 承認範囲、実施件数、skip 理由、見送り項目、復元方法
 
 ## PR のマージ・クローズ
 

@@ -71,3 +71,52 @@ checkout 中のブランチを削除対象から外す前提で作られてい�
 - 新しい scan（fetch なし）で `mikito-tottenham/collab-hatakeyama` の checkout が `taskell-ai/collab-hatakeyama` の
   `duplicate_of` になることを確認した
 - いずれも削除は実行していない（verify は削除しない script で、`CMD` 行は実行していない）
+
+## 追記（2026-12-25）: ユーザーが範囲を明示した場合に worktree を消す script を足す
+
+作業: 2026-12-25 JST、Claude Fable 5.2 (claude-fable-5-2)
+
+### 経緯
+
+2026-12-25 に全リポのブランチと worktree を整理した。fleet mode には worktree を消す script が無く、
+`.claude/worktrees/` は「消さない」と決めていたため、ユーザーの承認を得たうえで `.context` に単発の script を
+2 本書き、Agent が作った一時 worktree 28 件と、セッション用 worktree 41 件（マージ済み・編集なし・7 日以上
+動きなし）を消した。アプリの片付け機能（`mcp__ccd_host__clean_up_worktrees`）は 30 日以上動きのない
+セッションだけが対象で、この日は 77 件中 3 件しか対象にならなかった。セッション用 worktree はアプリが
+作り続けるので、同じ依頼はまた来る。そのたびに削除の検査を書き直すと、検査が抜ける。
+
+### 決定
+
+1. `scripts/fleet_remove_worktrees.py` を足す。`--kind session`（`.claude/worktrees/`）か `--kind temp`
+   （それ以外の linked worktree）を選び、`--min-idle-days` にユーザーが示した日数を渡す。
+   `~/.codex/worktrees/` と main checkout は候補にしない。`--min-idle-days` は `RECENT_HOURS`（24h）に
+   合わせて 1 未満を受け付けない
+2. 2 段で動かす。dry-run が全件を検査して一覧を書き、`--execute` はその dry-run で `would remove` だった
+   ものだけを、同じ検査をやり直してから消す。dry-run の後で条件を満たすようになったものは消さない
+3. 検査は、登録済みで lock なし、HEAD・ブランチ・tip が scan から不変、default に取り込み済み、git 上の
+   動きと Claude Code の会話記録（`~/.claude/projects/` の jsonl）が指定日数以上前、cwd にしている
+   プロセスなし、追跡ファイルの編集なし。`lsof` が使えないときは何も消さずに止まる
+4. git 管理外のファイル（untracked と ignored）は tar.gz に保存してから `git worktree remove` と
+   `git branch -D` を実行し、full SHA と tar の場所を result JSON に残す。リモートブランチには触れない
+5. `SKILL.md` と `references/fleet-cleanup.md` の決まりを「既定では消さない。ユーザーがチャットで範囲を
+   明示した場合だけ、先にアプリの片付け機能を使い、残りをこの script で消す」に改める。`fleet_plan.py` /
+   `fleet_delete_local.py` / `fleet_verify_remote.py` がセッション worktree を除外する挙動（この ADR の
+   Decision）は変えない
+6. `scripts/fleet_remove_worktrees_selftest.py` を一緒に置く。使い捨ての repo で dry-run・削除・復元を
+   試し、実在の repo と GitHub には触れない。script を変えたら実行する
+
+### 影響
+
+- 取り込み済みの判定は `fleet_delete_local.py` と同じにした（tree が変わらない `CONTENT_IN_DEFAULT` も
+  取り込み済みとして扱う）。12/25 の単発 script はこれを未マージに数えていたため、同じ条件でも候補が
+  1 件多く出る（67 日動きのない worktree 1 件）
+- worktree が消えたセッションは、そのままでは再開できない。復元は result JSON の SHA と tar から行う
+
+### 検証
+
+- selftest: 1 日以上動きなし・マージ済みの worktree は削除され、未マージ / 追跡ファイルの編集 / 直近の
+  動き / cwd で使用中 / lock / 直近の会話記録 の 6 通りは skip、dry-run の後に tip が動いたものは
+  `--execute` で skip、退避した tar からの復元、`--kind temp` の切り分けまで、すべて期待どおりだった
+- 実機の dry-run（2026-12-25 11:45、削除なし）: セッション用 33 件のうち `would remove` は上の 1 件、
+  一時 worktree 9 件は 0 件。実在の repo に対して `--execute` は実行していない
+
