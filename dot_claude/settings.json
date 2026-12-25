@@ -49,7 +49,6 @@
   "skipDangerousModePermissionPrompt": true,
   "effortLevel": "high",
   "tui": "fullscreen",
-  "fallbackModel": null,
   "hooks": {
     "SessionStart": [
       {
